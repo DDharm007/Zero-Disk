@@ -11,6 +11,7 @@ use crate::filesystem::model::{
     CloudFile, DirectoryPage, ProviderCapabilities, ProviderType, StorageQuota, UploadSession,
 };
 use crate::filesystem::traits::{BoxChunkStream, StorageBackend, StorageError};
+use crate::security::validation::validate_remote_webdav_url;
 
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
@@ -36,25 +37,7 @@ pub struct WebDavConfig {
 
 impl WebDavConfig {
     pub fn validated(raw_url: String) -> Result<Self, AppError> {
-        let trimmed = raw_url.trim();
-        let mut parsed = Url::parse(trimmed)
-            .map_err(|e| AppError::Invalid(format!("Invalid WebDAV URL: {e}")))?;
-
-        let host = parsed
-            .host_str()
-            .ok_or_else(|| AppError::Invalid("WebDAV URL must include a host.".into()))?;
-        let is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
-        if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
-            return Err(AppError::Security(
-                "WebDAV connections must use HTTPS (HTTP is allowed only for localhost loopback tests)."
-                    .into(),
-            ));
-        }
-
-        if !parsed.username().is_empty() || parsed.password().is_some() {
-            let _ = parsed.set_username("");
-            let _ = parsed.set_password(None);
-        }
+        let parsed = validate_remote_webdav_url(&raw_url)?;
         let mut normalized = parsed.to_string();
         while normalized.ends_with('/') {
             normalized.pop();

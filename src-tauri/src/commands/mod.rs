@@ -14,6 +14,7 @@ use crate::partitions::{
     CreatePartitionRequest, PartitionView, UpdatePartitionRequest,
 };
 use crate::providers::{self, ProviderCatalogEntry};
+use crate::security::validation::validate_resource_id;
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -416,6 +417,8 @@ pub async fn vfs_list_dir(
     sort_by: Option<SortField>,
     sort_direction: Option<SortDirection>,
 ) -> Result<DirectoryPage, AppError> {
+    let provider_id = validate_resource_id(&provider_id, "providerId")?;
+    let directory_id = validate_resource_id(&directory_id, "directoryId")?;
     state
         .fs
         .list_dir(
