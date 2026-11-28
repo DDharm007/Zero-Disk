@@ -1,14 +1,19 @@
+mod auth;
 mod commands;
 mod database;
 mod errors;
 mod filesystem;
 mod identity;
+mod providers;
+mod security;
 mod state;
 
 use std::sync::Arc;
 
+use auth::AuthManager;
 use database::{DB_FILENAME, Database};
 use filesystem::service::FilesystemService;
+use security::keyring_store::OsKeyringStore;
 use state::AppState;
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
@@ -32,11 +37,17 @@ pub fn run() {
             }
             let loaded = db.load_or_create_terminal(&data_dir)?;
             let fs = Arc::new(FilesystemService::new(db.clone()));
+            let secrets = Arc::new(OsKeyringStore);
+            let auth = Arc::new(AuthManager::new(db.clone(), secrets, fs.clone())?);
+            if let Err(err) = auth.restore_connected_providers() {
+                tracing::warn!(error = %err, "failed to restore one or more cloud providers");
+            }
             tracing::info!(terminal_id = %loaded.terminal_id, "installation identity ready");
             app.manage(AppState {
                 data_dir,
                 db,
                 fs,
+                auth,
                 identity: std::sync::Mutex::new(loaded),
             });
             Ok(())
@@ -47,6 +58,11 @@ pub fn run() {
             commands::set_display_name,
             commands::get_settings,
             commands::update_settings,
+            commands::list_provider_catalog,
+            commands::list_connected_providers,
+            commands::connect_webdav,
+            commands::start_oauth_provider,
+            commands::disconnect_provider,
             commands::vfs_get_capabilities,
             commands::vfs_get_quota,
             commands::vfs_list_dir,

@@ -24,6 +24,17 @@ description = "Allows updating non-secret application settings."
 commands.allow = ["update_settings"]
 
 [[permission]]
+identifier = "allow-provider-management"
+description = "Allows connecting and managing cloud storage accounts via the backend auth manager."
+commands.allow = [
+  "list_provider_catalog",
+  "list_connected_providers",
+  "connect_webdav",
+  "start_oauth_provider",
+  "disconnect_provider"
+]
+
+[[permission]]
 identifier = "allow-vfs-operations"
 description = "Allows virtual filesystem operations through the centralized backend."
 commands.allow = [

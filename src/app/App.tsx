@@ -2,11 +2,22 @@ import { useEffect, useState, type FormEvent } from "react";
 import { StatusBar } from "../components/layout/StatusBar";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import { Toolbar } from "../components/toolbar/Toolbar";
-import { extractErrorMessage, getIdentity, pingBackend, setDisplayName } from "../services/ipc";
+import { ProviderDialog } from "../features/providers/ProviderDialog";
+import {
+  disconnectProvider,
+  extractErrorMessage,
+  getIdentity,
+  listConnectedProviders,
+  pingBackend,
+  setDisplayName,
+} from "../services/ipc";
 import type { TerminalIdentity } from "../types/identity";
+import type { ProviderRecord } from "../types/providers";
 
 export default function App() {
   const [identity, setIdentity] = useState<TerminalIdentity | null>(null);
+  const [providers, setProviders] = useState<ProviderRecord[]>([]);
+  const [connectOpen, setConnectOpen] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [backendStatus, setBackendStatus] = useState("Checking backend…");
   const [backendConnected, setBackendConnected] = useState(false);
@@ -19,12 +30,17 @@ export default function App() {
 
     async function load() {
       try {
-        const [ping, loaded] = await Promise.all([pingBackend(), getIdentity()]);
+        const [ping, loaded, connected] = await Promise.all([
+          pingBackend(),
+          getIdentity(),
+          listConnectedProviders(),
+        ]);
         if (cancelled) return;
         setBackendConnected(ping.ok);
         setBackendStatus(ping.ok ? "Backend connected" : "Backend unavailable");
         setIdentity(loaded);
         setDraftName(loaded.displayName);
+        setProviders(connected);
         setNotice(null);
       } catch (error) {
         if (cancelled) return;
@@ -57,16 +73,36 @@ export default function App() {
     }
   }
 
+  async function onDisconnect(providerId: string) {
+    try {
+      await disconnectProvider(providerId);
+      setProviders((prev) => prev.filter((p) => p.id !== providerId));
+    } catch (error) {
+      setNotice(extractErrorMessage(error, "Failed to disconnect provider."));
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 bg-canvas text-ink">
-      <Sidebar />
+      <Sidebar onOpenConnect={() => setConnectOpen(true)} providers={providers} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Toolbar backendConnected={backendConnected} backendStatus={backendStatus} />
         <main className="min-h-0 flex-1 overflow-auto px-8 py-7">
-          <p className="text-xs uppercase tracking-wider text-muted">Installation</p>
-          <h1 className="mt-1 text-2xl font-medium tracking-tight">
-            {identity?.displayName ?? "Loading…"}
-          </h1>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-wider text-muted">Installation</p>
+              <h1 className="mt-1 text-2xl font-medium tracking-tight">
+                {identity?.displayName ?? "Loading…"}
+              </h1>
+            </div>
+            <button
+              className="border border-accent bg-accent px-4 py-2 text-sm text-white hover:opacity-90"
+              onClick={() => setConnectOpen(true)}
+              type="button"
+            >
+              Connect Cloud Storage
+            </button>
+          </div>
           <p className="mt-3 max-w-xl text-sm leading-6 text-muted">
             ZeroDisk is a cloud-only desktop file explorer. This terminal identifier belongs to
             this installation, persists across restarts, and is never derived from hardware serial
@@ -108,14 +144,49 @@ export default function App() {
               {busy ? "Saving…" : "Save"}
             </button>
           </form>
+
+          {providers.length > 0 ? (
+            <section className="mt-8 max-w-2xl">
+              <h2 className="text-sm font-medium text-ink">Connected Accounts</h2>
+              <div className="mt-2 divide-y divide-line border border-line bg-panel">
+                {providers.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between px-4 py-3 text-sm">
+                    <div>
+                      <div className="font-medium">{p.displayName}</div>
+                      <div className="text-xs text-muted">
+                        {p.accountIdentifier} · {p.connectionStatus}
+                      </div>
+                    </div>
+                    <button
+                      className="border border-line px-3 py-1 text-xs text-muted hover:border-danger hover:text-danger"
+                      onClick={() => void onDisconnect(p.id)}
+                      type="button"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
           {savedNotice ? <p className="mt-3 text-sm text-success">{savedNotice}</p> : null}
           {notice ? <p className="mt-3 text-sm text-danger">{notice}</p> : null}
         </main>
         <StatusBar
           itemSummary="Home"
-          storageSummary="Cloud storage is not connected"
+          storageSummary={
+            providers.length === 0
+              ? "Cloud storage is not connected"
+              : `${providers.length} cloud provider${providers.length === 1 ? "" : "s"} connected`
+          }
         />
       </div>
+      <ProviderDialog
+        onClose={() => setConnectOpen(false)}
+        onConnected={(provider) => setProviders((prev) => [...prev, provider])}
+        open={connectOpen}
+      />
     </div>
   );
 }

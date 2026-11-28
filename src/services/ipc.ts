@@ -4,9 +4,11 @@ import type {
   DirectoryPage,
   PreviewPayload,
   ProviderCapabilities,
+  ProviderType,
   StorageQuota,
 } from "../types/filesystem";
 import type { IpcPing, TerminalIdentity } from "../types/identity";
+import type { ProviderCatalogEntry, ProviderRecord } from "../types/providers";
 import type { AppSettings, SortDirection, SortField } from "../types/settings";
 
 export type StructuredIpcError = {
@@ -48,6 +50,46 @@ export function getSettings(): Promise<AppSettings> {
 
 export function updateSettings(settings: AppSettings): Promise<AppSettings> {
   return invoke<AppSettings>("update_settings", { settings });
+}
+
+export function listProviderCatalog(): Promise<ProviderCatalogEntry[]> {
+  return invoke<ProviderCatalogEntry[]>("list_provider_catalog");
+}
+
+export function listConnectedProviders(): Promise<ProviderRecord[]> {
+  return invoke<ProviderRecord[]>("list_connected_providers");
+}
+
+export function connectWebdav(params: {
+  serverUrl: string;
+  username: string;
+  password: string;
+  displayName?: string | null;
+}): Promise<ProviderRecord> {
+  return invoke<ProviderRecord>("connect_webdav", {
+    serverUrl: params.serverUrl,
+    username: params.username,
+    password: params.password,
+    displayName: params.displayName ?? null,
+  });
+}
+
+export function startOAuthProvider(params: {
+  providerType: ProviderType;
+  clientId?: string | null;
+  clientSecret?: string | null;
+  displayName?: string | null;
+}): Promise<ProviderRecord> {
+  return invoke<ProviderRecord>("start_oauth_provider", {
+    providerType: params.providerType,
+    clientId: params.clientId ?? null,
+    clientSecret: params.clientSecret ?? null,
+    displayName: params.displayName ?? null,
+  });
+}
+
+export function disconnectProvider(providerId: string): Promise<void> {
+  return invoke<void>("disconnect_provider", { providerId });
 }
 
 export function vfsGetCapabilities(providerId: string): Promise<ProviderCapabilities> {

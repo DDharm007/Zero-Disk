@@ -10,6 +10,7 @@
     "allow-set-display-name",
     "allow-get-settings",
     "allow-update-settings",
+    "allow-provider-management",
     "allow-vfs-operations"
   ]
 }

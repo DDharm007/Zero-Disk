@@ -1,13 +1,14 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::database::repositories::AppSettings;
+use crate::database::repositories::{AppSettings, ProviderRecord};
 use crate::errors::AppError;
 use crate::filesystem::model::{
-    CloudFile, DirectoryPage, PreviewPayload, ProviderCapabilities, SortDirection, SortField,
-    StorageQuota,
+    CloudFile, DirectoryPage, PreviewPayload, ProviderCapabilities, ProviderType, SortDirection,
+    SortField, StorageQuota,
 };
 use crate::identity::TerminalIdentity;
+use crate::providers::{self, ProviderCatalogEntry};
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -55,6 +56,52 @@ pub fn update_settings(
     settings: AppSettings,
 ) -> Result<AppSettings, AppError> {
     state.db.save_settings(&settings)
+}
+
+#[tauri::command]
+pub fn list_provider_catalog() -> Vec<ProviderCatalogEntry> {
+    providers::provider_catalog()
+}
+
+#[tauri::command]
+pub fn list_connected_providers(state: State<AppState>) -> Result<Vec<ProviderRecord>, AppError> {
+    state.db.list_providers()
+}
+
+#[tauri::command]
+pub async fn connect_webdav(
+    state: State<'_, AppState>,
+    server_url: String,
+    username: String,
+    password: String,
+    display_name: Option<String>,
+) -> Result<ProviderRecord, AppError> {
+    state
+        .auth
+        .connect_webdav(server_url, username, password, display_name)
+        .await
+}
+
+#[tauri::command]
+pub async fn start_oauth_provider(
+    state: State<'_, AppState>,
+    provider_type: ProviderType,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    display_name: Option<String>,
+) -> Result<ProviderRecord, AppError> {
+    state
+        .auth
+        .connect_oauth_interactive(provider_type, client_id, client_secret, display_name)
+        .await
+}
+
+#[tauri::command]
+pub async fn disconnect_provider(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<(), AppError> {
+    state.auth.disconnect_provider(&provider_id).await
 }
 
 #[tauri::command]
