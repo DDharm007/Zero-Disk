@@ -22,3 +22,22 @@ commands.allow = ["get_settings"]
 identifier = "allow-update-settings"
 description = "Allows updating non-secret application settings."
 commands.allow = ["update_settings"]
+
+[[permission]]
+identifier = "allow-vfs-operations"
+description = "Allows virtual filesystem operations through the centralized backend."
+commands.allow = [
+  "vfs_get_capabilities",
+  "vfs_get_quota",
+  "vfs_list_dir",
+  "vfs_list_trash",
+  "vfs_get_metadata",
+  "vfs_create_dir",
+  "vfs_rename",
+  "vfs_delete",
+  "vfs_restore",
+  "vfs_move",
+  "vfs_copy_same_provider",
+  "vfs_search",
+  "vfs_read_preview"
+]

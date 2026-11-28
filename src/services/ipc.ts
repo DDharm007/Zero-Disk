@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
+import type {
+  CloudFile,
+  DirectoryPage,
+  PreviewPayload,
+  ProviderCapabilities,
+  StorageQuota,
+} from "../types/filesystem";
 import type { IpcPing, TerminalIdentity } from "../types/identity";
-import type { AppSettings } from "../types/settings";
+import type { AppSettings, SortDirection, SortField } from "../types/settings";
 
 export type StructuredIpcError = {
   code?: string;
@@ -41,4 +48,166 @@ export function getSettings(): Promise<AppSettings> {
 
 export function updateSettings(settings: AppSettings): Promise<AppSettings> {
   return invoke<AppSettings>("update_settings", { settings });
+}
+
+export function vfsGetCapabilities(providerId: string): Promise<ProviderCapabilities> {
+  return invoke<ProviderCapabilities>("vfs_get_capabilities", { providerId });
+}
+
+export function vfsGetQuota(providerId: string): Promise<StorageQuota> {
+  return invoke<StorageQuota>("vfs_get_quota", { providerId });
+}
+
+export function vfsListDir(params: {
+  providerId: string;
+  directoryId: string;
+  partitionId?: string | null;
+  cursor?: string | null;
+  limit?: number;
+  sortBy?: SortField;
+  sortDirection?: SortDirection;
+}): Promise<DirectoryPage> {
+  return invoke<DirectoryPage>("vfs_list_dir", {
+    providerId: params.providerId,
+    directoryId: params.directoryId,
+    partitionId: params.partitionId ?? null,
+    cursor: params.cursor ?? null,
+    limit: params.limit ?? 100,
+    sortBy: params.sortBy ?? null,
+    sortDirection: params.sortDirection ?? null,
+  });
+}
+
+export function vfsListTrash(params: {
+  providerId: string;
+  cursor?: string | null;
+  limit?: number;
+}): Promise<DirectoryPage> {
+  return invoke<DirectoryPage>("vfs_list_trash", {
+    providerId: params.providerId,
+    cursor: params.cursor ?? null,
+    limit: params.limit ?? 100,
+  });
+}
+
+export function vfsGetMetadata(params: {
+  providerId: string;
+  itemId: string;
+  partitionId?: string | null;
+}): Promise<CloudFile> {
+  return invoke<CloudFile>("vfs_get_metadata", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function vfsCreateDir(params: {
+  providerId: string;
+  parentId: string;
+  name: string;
+  partitionId?: string | null;
+}): Promise<CloudFile> {
+  return invoke<CloudFile>("vfs_create_dir", {
+    providerId: params.providerId,
+    parentId: params.parentId,
+    name: params.name,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function vfsRename(params: {
+  providerId: string;
+  itemId: string;
+  newName: string;
+  partitionId?: string | null;
+}): Promise<CloudFile> {
+  return invoke<CloudFile>("vfs_rename", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    newName: params.newName,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function vfsDelete(params: {
+  providerId: string;
+  itemId: string;
+  permanent?: boolean;
+  partitionId?: string | null;
+}): Promise<void> {
+  return invoke<void>("vfs_delete", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    permanent: params.permanent ?? false,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function vfsRestore(params: { providerId: string; itemId: string }): Promise<CloudFile> {
+  return invoke<CloudFile>("vfs_restore", params);
+}
+
+export function vfsMove(params: {
+  providerId: string;
+  itemId: string;
+  destinationParentId: string;
+  partitionId?: string | null;
+}): Promise<CloudFile> {
+  return invoke<CloudFile>("vfs_move", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    destinationParentId: params.destinationParentId,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function vfsCopySameProvider(params: {
+  providerId: string;
+  itemId: string;
+  destinationParentId: string;
+  newName?: string | null;
+  partitionId?: string | null;
+}): Promise<CloudFile> {
+  return invoke<CloudFile>("vfs_copy_same_provider", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    destinationParentId: params.destinationParentId,
+    newName: params.newName ?? null,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function vfsSearch(params: {
+  providerId: string;
+  query: string;
+  scopeFolderId?: string | null;
+  partitionId?: string | null;
+  cursor?: string | null;
+  limit?: number;
+}): Promise<DirectoryPage> {
+  return invoke<DirectoryPage>("vfs_search", {
+    providerId: params.providerId,
+    query: params.query,
+    scopeFolderId: params.scopeFolderId ?? null,
+    partitionId: params.partitionId ?? null,
+    cursor: params.cursor ?? null,
+    limit: params.limit ?? 100,
+  });
+}
+
+export function vfsReadPreview(params: {
+  providerId: string;
+  itemId: string;
+  partitionId?: string | null;
+  maxBytes?: number;
+  exportMime?: string | null;
+}): Promise<PreviewPayload> {
+  return invoke<PreviewPayload>("vfs_read_preview", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    partitionId: params.partitionId ?? null,
+    maxBytes: params.maxBytes ?? null,
+    exportMime: params.exportMime ?? null,
+  });
 }
