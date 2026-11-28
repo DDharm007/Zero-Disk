@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  FavoriteRecord,
+  GlobalSearchResult,
+  RecentItemRecord,
+} from "../types/favorites";
+import type {
   CloudFile,
   DirectoryPage,
   PreviewPayload,
@@ -182,6 +187,62 @@ export function retryTransfer(jobId: string): Promise<TransferJobRecord> {
 
 export function clearCompletedTransfers(): Promise<number> {
   return invoke<number>("clear_completed_transfers");
+}
+
+export function listFavorites(): Promise<FavoriteRecord[]> {
+  return invoke<FavoriteRecord[]>("list_favorites");
+}
+
+export function addFavorite(params: {
+  providerId: string;
+  remoteItemId: string;
+  displayName: string;
+  isDirectory: boolean;
+  parentId?: string | null;
+}): Promise<FavoriteRecord> {
+  return invoke<FavoriteRecord>("add_favorite", {
+    providerId: params.providerId,
+    remoteItemId: params.remoteItemId,
+    displayName: params.displayName,
+    isDirectory: params.isDirectory,
+    parentId: params.parentId ?? null,
+  });
+}
+
+export function removeFavorite(providerId: string, remoteItemId: string): Promise<void> {
+  return invoke<void>("remove_favorite", { providerId, remoteItemId });
+}
+
+export function listRecentItems(limit?: number): Promise<RecentItemRecord[]> {
+  return invoke<RecentItemRecord[]>("list_recent_items", { limit: limit ?? 50 });
+}
+
+export function recordRecentItem(params: {
+  providerId: string;
+  remoteItemId: string;
+  displayName: string;
+  mimeType: string;
+  isDirectory: boolean;
+  parentId?: string | null;
+}): Promise<void> {
+  return invoke<void>("record_recent_item", {
+    providerId: params.providerId,
+    remoteItemId: params.remoteItemId,
+    displayName: params.displayName,
+    mimeType: params.mimeType,
+    isDirectory: params.isDirectory,
+    parentId: params.parentId ?? null,
+  });
+}
+
+export function vfsGlobalSearch(
+  query: string,
+  limitPerProvider?: number,
+): Promise<GlobalSearchResult> {
+  return invoke<GlobalSearchResult>("vfs_global_search", {
+    query,
+    limitPerProvider: limitPerProvider ?? 50,
+  });
 }
 
 export function vfsGetCapabilities(providerId: string): Promise<ProviderCapabilities> {

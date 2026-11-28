@@ -76,5 +76,11 @@ commands.allow = [
   "vfs_move",
   "vfs_copy_same_provider",
   "vfs_search",
-  "vfs_read_preview"
+  "vfs_global_search",
+  "vfs_read_preview",
+  "list_favorites",
+  "add_favorite",
+  "remove_favorite",
+  "list_recent_items",
+  "record_recent_item"
 ]

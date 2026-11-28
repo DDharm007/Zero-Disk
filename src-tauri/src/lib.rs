@@ -102,7 +102,13 @@ pub fn run() {
             commands::vfs_move,
             commands::vfs_copy_same_provider,
             commands::vfs_search,
-            commands::vfs_read_preview
+            commands::vfs_global_search,
+            commands::vfs_read_preview,
+            commands::list_favorites,
+            commands::add_favorite,
+            commands::remove_favorite,
+            commands::list_recent_items,
+            commands::record_recent_item
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZeroDisk");

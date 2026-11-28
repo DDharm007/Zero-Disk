@@ -1,7 +1,9 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::database::repositories::{AppSettings, ProviderRecord, TransferJobRecord};
+use crate::database::repositories::{
+    AppSettings, FavoriteRecord, ProviderRecord, RecentItemRecord, TransferJobRecord,
+};
 use crate::errors::AppError;
 use crate::filesystem::model::{
     CloudFile, DirectoryPage, PreviewPayload, ProviderCapabilities, ProviderType, SortDirection,
@@ -260,6 +262,131 @@ pub async fn retry_transfer(
 #[tauri::command]
 pub fn clear_completed_transfers(state: State<AppState>) -> Result<usize, AppError> {
     state.transfers.clear_completed()
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedSearchProvider {
+    pub provider_id: String,
+    pub display_name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalSearchResult {
+    pub items: Vec<CloudFile>,
+    pub skipped_providers: Vec<SkippedSearchProvider>,
+}
+
+#[tauri::command]
+pub fn list_favorites(state: State<AppState>) -> Result<Vec<FavoriteRecord>, AppError> {
+    state.db.list_favorites()
+}
+
+#[tauri::command]
+pub fn add_favorite(
+    state: State<AppState>,
+    provider_id: String,
+    remote_item_id: String,
+    display_name: String,
+    is_directory: bool,
+    parent_id: Option<String>,
+) -> Result<FavoriteRecord, AppError> {
+    let fav = FavoriteRecord {
+        id: format!("fav-{}", uuid::Uuid::new_v4().simple()),
+        provider_id,
+        remote_item_id,
+        display_name,
+        is_directory,
+        parent_id,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    state.db.add_favorite(&fav)?;
+    Ok(fav)
+}
+
+#[tauri::command]
+pub fn remove_favorite(
+    state: State<AppState>,
+    provider_id: String,
+    remote_item_id: String,
+) -> Result<(), AppError> {
+    state.db.remove_favorite(&provider_id, &remote_item_id)
+}
+
+#[tauri::command]
+pub fn list_recent_items(
+    state: State<AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<RecentItemRecord>, AppError> {
+    state.db.list_recent_items(limit.unwrap_or(50).clamp(1, 100))
+}
+
+#[tauri::command]
+pub fn record_recent_item(
+    state: State<AppState>,
+    provider_id: String,
+    remote_item_id: String,
+    display_name: String,
+    mime_type: String,
+    is_directory: bool,
+    parent_id: Option<String>,
+) -> Result<(), AppError> {
+    state.db.record_recent_item(
+        &provider_id,
+        &remote_item_id,
+        &display_name,
+        &mime_type,
+        is_directory,
+        parent_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub async fn vfs_global_search(
+    state: State<'_, AppState>,
+    query: String,
+    limit_per_provider: Option<usize>,
+) -> Result<GlobalSearchResult, AppError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Invalid("Search query cannot be empty.".into()));
+    }
+    let providers = state.db.list_providers()?;
+    let limit = limit_per_provider.unwrap_or(50).clamp(1, 100);
+    let mut items = Vec::new();
+    let mut skipped_providers = Vec::new();
+
+    for p in providers {
+        match state.fs.get_capabilities(&p.id) {
+            Ok(caps) if caps.supports_search => {
+                match state.fs.search(&p.id, trimmed, None, None, None, limit).await {
+                    Ok(page) => items.extend(page.items),
+                    Err(err) => skipped_providers.push(SkippedSearchProvider {
+                        provider_id: p.id,
+                        display_name: p.display_name,
+                        reason: err.to_string(),
+                    }),
+                }
+            }
+            Ok(_) => skipped_providers.push(SkippedSearchProvider {
+                provider_id: p.id,
+                display_name: p.display_name,
+                reason: "Provider does not expose a remote search API.".into(),
+            }),
+            Err(err) => skipped_providers.push(SkippedSearchProvider {
+                provider_id: p.id,
+                display_name: p.display_name,
+                reason: err.to_string(),
+            }),
+        }
+    }
+
+    Ok(GlobalSearchResult {
+        items,
+        skipped_providers,
+    })
 }
 
 #[tauri::command]

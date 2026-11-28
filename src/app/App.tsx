@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { Breadcrumbs } from "../components/breadcrumbs/Breadcrumbs";
 import { ContextMenu, type ContextMenuState } from "../components/context-menu/ContextMenu";
+import {
+  ConflictDialog,
+  generateKeepBothName,
+  type ConflictChoice,
+} from "../components/dialogs/ConflictDialog";
 import { PromptDialog, type PromptDialogMode } from "../components/dialogs/PromptDialog";
 import { FileExplorer } from "../components/file-explorer/FileExplorer";
 import { PropertiesPanel } from "../components/file-explorer/PropertiesPanel";
@@ -9,33 +14,43 @@ import { PreviewDialog } from "../components/preview/PreviewDialog";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import { TabBar } from "../components/tabs/TabBar";
 import { Toolbar } from "../components/toolbar/Toolbar";
+import { FavoritesView, RecentView } from "../features/favorites/FavoritesAndRecentView";
 import { PartitionDetailsDialog } from "../features/partitions/PartitionDetailsDialog";
 import { PartitionWizardDialog } from "../features/partitions/PartitionWizardDialog";
 import { ProviderDialog } from "../features/providers/ProviderDialog";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import {
+  addFavorite,
   disconnectProvider,
   enqueueCrossProviderTransfer,
   extractErrorMessage,
   getIdentity,
   getSettings,
   listConnectedProviders,
+  listFavorites,
   listPartitions,
+  listRecentItems,
   listTransfers,
   pickAndDownloadFile,
   pickAndUploadFiles,
   pingBackend,
+  recordRecentItem,
+  removeFavorite,
   setDisplayName,
   vfsCopySameProvider,
   vfsCreateDir,
   vfsDelete,
+  vfsGetMetadata,
+  vfsGlobalSearch,
   vfsListDir,
   vfsListTrash,
   vfsMove,
   vfsRename,
+  vfsRestore,
   vfsSearch,
 } from "../services/ipc";
 import { useExplorerStore } from "../stores/explorerStore";
+import type { FavoriteRecord, RecentItemRecord, SkippedSearchProvider } from "../types/favorites";
 import type { CloudFile } from "../types/filesystem";
 import type { TerminalIdentity } from "../types/identity";
 import type { PartitionView } from "../types/partitions";
@@ -69,6 +84,10 @@ export default function App() {
   const [providers, setProviders] = useState<ProviderRecord[]>([]);
   const [partitions, setPartitions] = useState<PartitionView[]>([]);
   const [transfers, setTransfers] = useState<TransferJobRecord[]>([]);
+  const [favorites, setFavorites] = useState<FavoriteRecord[]>([]);
+  const [recentItems, setRecentItems] = useState<RecentItemRecord[]>([]);
+  const [skippedSearchProviders, setSkippedSearchProviders] = useState<SkippedSearchProvider[]>([]);
+
   const [connectOpen, setConnectOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editingPartition, setEditingPartition] = useState<PartitionView | null>(null);
@@ -88,19 +107,37 @@ export default function App() {
   const [previewItem, setPreviewItem] = useState<CloudFile | null>(null);
   const [promptMode, setPromptMode] = useState<PromptDialogMode>(null);
 
+  const [conflictPrompt, setConflictPrompt] = useState<{
+    fileName: string;
+    remainingCount: number;
+  } | null>(null);
+  const conflictResolverRef = useRef<
+    ((res: { choice: ConflictChoice; applyToAll: boolean }) => void) | null
+  >(null);
+
   useEffect(() => {
     let cancelled = false;
     async function loadBoot() {
       try {
-        const [ping, loaded, connected, loadedPartitions, loadedTransfers, settings] =
-          await Promise.all([
-            pingBackend(),
-            getIdentity(),
-            listConnectedProviders(),
-            listPartitions(),
-            listTransfers(),
-            getSettings(),
-          ]);
+        const [
+          ping,
+          loaded,
+          connected,
+          loadedPartitions,
+          loadedTransfers,
+          settings,
+          loadedFavs,
+          loadedRecent,
+        ] = await Promise.all([
+          pingBackend(),
+          getIdentity(),
+          listConnectedProviders(),
+          listPartitions(),
+          listTransfers(),
+          getSettings(),
+          listFavorites(),
+          listRecentItems(50),
+        ]);
         if (cancelled) return;
         setBackendConnected(ping.ok);
         setBackendStatus(ping.ok ? "Backend connected" : "Backend unavailable");
@@ -109,6 +146,8 @@ export default function App() {
         setProviders(connected);
         setPartitions(loadedPartitions);
         setTransfers(loadedTransfers);
+        setFavorites(loadedFavs);
+        setRecentItems(loadedRecent);
         const meta = document.querySelector('meta[name="color-scheme"]');
         if (meta) {
           meta.setAttribute(
@@ -131,11 +170,29 @@ export default function App() {
 
   const loadExplorerItems = useCallback(
     async (cursor?: string | null, append = false) => {
+      if (!activeTab) return;
+      const trimmedSearch = searchQuery.trim();
+      if (trimmedSearch && searchScope === "global") {
+        setLoadingDir(true);
+        setDirError(null);
+        try {
+          const res = await vfsGlobalSearch(trimmedSearch, 50);
+          setItems(res.items);
+          setSkippedSearchProviders(res.skippedProviders);
+          setNextCursor(null);
+        } catch (err) {
+          setDirError(extractErrorMessage(err, "Global search failed."));
+        } finally {
+          setLoadingDir(false);
+        }
+        return;
+      }
+
+      setSkippedSearchProviders([]);
       if (
-        !activeTab ||
-        (activeTab.section !== "provider" &&
-          activeTab.section !== "partition" &&
-          activeTab.section !== "trash")
+        activeTab.section !== "provider" &&
+        activeTab.section !== "partition" &&
+        activeTab.section !== "trash"
       ) {
         return;
       }
@@ -145,7 +202,6 @@ export default function App() {
       setDirError(null);
 
       try {
-        const trimmedSearch = searchQuery.trim();
         const page =
           activeTab.section === "trash"
             ? await vfsListTrash({
@@ -157,10 +213,8 @@ export default function App() {
               ? await vfsSearch({
                   providerId: activeTab.providerId,
                   query: trimmedSearch,
-                  scopeFolderId:
-                    searchScope === "directory" ? activeTab.folderId : null,
-                  partitionId:
-                    searchScope === "partition" ? activeTab.partitionId : null,
+                  scopeFolderId: searchScope === "directory" ? activeTab.folderId : null,
+                  partitionId: searchScope === "partition" ? activeTab.partitionId : null,
                   cursor,
                   limit: 100,
                 })
@@ -208,6 +262,12 @@ export default function App() {
     [items, activeTab.selectedIds],
   );
 
+  const favoriteKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of favorites) set.add(`${f.providerId}:${f.remoteItemId}`);
+    return set;
+  }, [favorites]);
+
   const isExplorerSection =
     activeTab.section === "provider" || activeTab.section === "partition";
   const canWriteHere =
@@ -216,6 +276,16 @@ export default function App() {
     !(activePartition?.isReadOnly ?? false) &&
     activeTab.folderId !== "__shared_drives__" &&
     activeTab.folderId !== "__shared__";
+
+  function askConflictDecision(
+    fileName: string,
+    remainingCount: number,
+  ): Promise<{ choice: ConflictChoice; applyToAll: boolean }> {
+    return new Promise((resolve) => {
+      conflictResolverRef.current = resolve;
+      setConflictPrompt({ fileName, remainingCount });
+    });
+  }
 
   async function onRenameTerminal(event: FormEvent) {
     event.preventDefault();
@@ -253,10 +323,91 @@ export default function App() {
     const clip = overrideItems ?? clipboard;
     if (!clip || clip.items.length === 0) return;
     setNotice(null);
+
     try {
-      for (const item of clip.items) {
-        if (item.providerId === destProviderId && !item.isDirectory) {
-          if (clip.mode === "cut") {
+      const existingPage = await vfsListDir({
+        providerId: destProviderId,
+        directoryId: destFolderId,
+        partitionId: destPartitionId,
+        limit: 500,
+      });
+      const existingByName = new Map(existingPage.items.map((it) => [it.name, it]));
+      const existingNames = new Set(existingByName.keys());
+
+      let rememberedChoice: ConflictChoice | null = null;
+      const errors: string[] = [];
+
+      for (let idx = 0; idx < clip.items.length; idx++) {
+        const item = clip.items[idx];
+        let targetName = item.name;
+        const conflicting = existingByName.get(item.name);
+
+        if (conflicting) {
+          if (item.isDirectory || conflicting.isDirectory) {
+            errors.push(`Skipped folder conflict '${item.name}' (automatic merge disabled).`);
+            continue;
+          }
+          let decision: ConflictChoice | null = rememberedChoice;
+          if (!decision) {
+            const promptRes = await askConflictDecision(item.name, clip.items.length - idx);
+            decision = promptRes.choice;
+            if (promptRes.applyToAll) rememberedChoice = decision;
+          }
+          if (decision === "cancel") break;
+          if (decision === "skip") continue;
+          if (decision === "keep_both") {
+            targetName = generateKeepBothName(item.name, existingNames);
+            existingNames.add(targetName);
+          } else if (decision === "replace") {
+            await vfsDelete({
+              providerId: destProviderId,
+              itemId: conflicting.id,
+              permanent: false,
+              partitionId: destPartitionId,
+            });
+          }
+        }
+
+        try {
+          if (item.providerId === destProviderId && !item.isDirectory) {
+            if (clip.mode === "cut") {
+              const moved = await vfsMove({
+                providerId: destProviderId,
+                itemId: item.id,
+                destinationParentId: destFolderId,
+                partitionId: destPartitionId,
+              });
+              if (targetName !== moved.name) {
+                await vfsRename({
+                  providerId: destProviderId,
+                  itemId: moved.id,
+                  newName: targetName,
+                  partitionId: destPartitionId,
+                });
+              }
+            } else {
+              try {
+                await vfsCopySameProvider({
+                  providerId: destProviderId,
+                  itemId: item.id,
+                  destinationParentId: destFolderId,
+                  newName: targetName !== item.name ? targetName : null,
+                  partitionId: destPartitionId,
+                });
+              } catch {
+                await enqueueCrossProviderTransfer({
+                  sourceProviderId: item.providerId,
+                  sourceItemId: item.id,
+                  sourceName: targetName,
+                  sourcePartitionId: clip.sourcePartitionId,
+                  destinationProviderId: destProviderId,
+                  destinationFolderId: destFolderId,
+                  destinationPartitionId: destPartitionId,
+                  isMove: false,
+                });
+              }
+            }
+          } else if (item.providerId === destProviderId && item.isDirectory && clip.mode === "cut") {
             await vfsMove({
               providerId: destProviderId,
               itemId: item.id,
@@ -264,48 +415,27 @@ export default function App() {
               partitionId: destPartitionId,
             });
           } else {
-            try {
-              await vfsCopySameProvider({
-                providerId: destProviderId,
-                itemId: item.id,
-                destinationParentId: destFolderId,
-                partitionId: destPartitionId,
-              });
-            } catch {
-              await enqueueCrossProviderTransfer({
-                sourceProviderId: item.providerId,
-                sourceItemId: item.id,
-                sourceName: item.name,
-                sourcePartitionId: clip.sourcePartitionId,
-                destinationProviderId: destProviderId,
-                destinationFolderId: destFolderId,
-                destinationPartitionId: destPartitionId,
-                isMove: false,
-              });
-            }
+            await enqueueCrossProviderTransfer({
+              sourceProviderId: item.providerId,
+              sourceItemId: item.id,
+              sourceName: targetName,
+              sourcePartitionId: clip.sourcePartitionId,
+              destinationProviderId: destProviderId,
+              destinationFolderId: destFolderId,
+              destinationPartitionId: destPartitionId,
+              isMove: clip.mode === "cut",
+            });
           }
-        } else if (item.providerId === destProviderId && item.isDirectory && clip.mode === "cut") {
-          await vfsMove({
-            providerId: destProviderId,
-            itemId: item.id,
-            destinationParentId: destFolderId,
-            partitionId: destPartitionId,
-          });
-        } else {
-          await enqueueCrossProviderTransfer({
-            sourceProviderId: item.providerId,
-            sourceItemId: item.id,
-            sourceName: item.name,
-            sourcePartitionId: clip.sourcePartitionId,
-            destinationProviderId: destProviderId,
-            destinationFolderId: destFolderId,
-            destinationPartitionId: destPartitionId,
-            isMove: clip.mode === "cut",
-          });
+        } catch (itemErr) {
+          errors.push(`${item.name}: ${extractErrorMessage(itemErr)}`);
         }
       }
-      if (!overrideItems && clip.mode === "cut") {
+
+      if (!overrideItems && clip.mode === "cut" && errors.length === 0) {
         setClipboard(null);
+      }
+      if (errors.length > 0) {
+        setNotice(errors.join(" · "));
       }
       triggerRefresh();
       setTransfers(await listTransfers());
@@ -315,10 +445,71 @@ export default function App() {
   }
 
   function handleOpenItem(item: CloudFile) {
+    void recordRecentItem({
+      providerId: item.providerId,
+      remoteItemId: item.id,
+      displayName: item.name,
+      mimeType: item.mimeType,
+      isDirectory: item.isDirectory,
+      parentId: item.parentId,
+    })
+      .then(() => listRecentItems(50).then(setRecentItems))
+      .catch(() => {});
+
     if (item.isDirectory) {
       openFolder(item.id, item.name);
     } else {
       setPreviewItem(item);
+    }
+  }
+
+  async function handleToggleFavorite(item: CloudFile) {
+    const key = `${item.providerId}:${item.id}`;
+    try {
+      if (favoriteKeys.has(key)) {
+        await removeFavorite(item.providerId, item.id);
+        setFavorites((prev) =>
+          prev.filter((f) => !(f.providerId === item.providerId && f.remoteItemId === item.id)),
+        );
+      } else {
+        const added = await addFavorite({
+          providerId: item.providerId,
+          remoteItemId: item.id,
+          displayName: item.name,
+          isDirectory: item.isDirectory,
+          parentId: item.parentId,
+        });
+        setFavorites((prev) => [added, ...prev]);
+      }
+    } catch (err) {
+      setNotice(extractErrorMessage(err, "Could not update favorites."));
+    }
+  }
+
+  async function handleOpenRemoteShortcut(
+    providerId: string,
+    remoteItemId: string,
+    displayName: string,
+    isDirectory: boolean,
+  ) {
+    setNotice(null);
+    try {
+      const meta = await vfsGetMetadata({ providerId, itemId: remoteItemId });
+      if (isDirectory || meta.isDirectory) {
+        openSection({
+          section: "provider",
+          title: meta.name,
+          providerId,
+          folderId: meta.id,
+          breadcrumbs: [{ id: meta.id, label: meta.name }],
+        });
+      } else {
+        setPreviewItem(meta);
+      }
+    } catch (err) {
+      setNotice(
+        `'${displayName}' is no longer reachable remotely (${extractErrorMessage(err)}).`,
+      );
     }
   }
 
@@ -443,14 +634,16 @@ export default function App() {
     ["Queued", "Preparing", "Transferring", "Retrying", "Verifying"].includes(t.status),
   ).length;
 
+  const isGlobalSearchActive = searchQuery.trim().length > 0 && searchScope === "global";
+
   return (
     <div className="flex h-full min-h-0 bg-canvas text-ink">
       <Sidebar
         activeTransfersCount={activeTransfersCount}
+        onDropOnTarget={handleDropOnTarget}
         onEditPartition={(part) => setEditingPartition(part)}
         onOpenConnect={() => setConnectOpen(true)}
         onOpenNewPartition={() => setWizardOpen(true)}
-        onDropOnTarget={handleDropOnTarget}
         partitions={partitions}
         providers={providers}
       />
@@ -520,16 +713,99 @@ export default function App() {
               }
             }}
           />
-          {activePartition?.isReadOnly ? (
-            <span className="border border-line px-2 py-0.5 text-[10px] text-warning">
-              Read-Only Partition
-            </span>
-          ) : null}
+          <div className="flex items-center gap-2">
+            {activeTab.section === "trash" && selectedItems.length === 1 && activeTab.providerId ? (
+              <button
+                className="border border-line px-2 py-0.5 text-[11px] hover:border-accent"
+                onClick={() => {
+                  void vfsRestore({
+                    providerId: activeTab.providerId!,
+                    itemId: selectedItems[0].id,
+                  })
+                    .then(triggerRefresh)
+                    .catch((err) => setNotice(extractErrorMessage(err, "Restore failed.")));
+                }}
+                type="button"
+              >
+                Restore Selected
+              </button>
+            ) : null}
+            {activePartition?.isReadOnly ? (
+              <span className="border border-line px-2 py-0.5 text-[10px] text-warning">
+                Read-Only Partition
+              </span>
+            ) : null}
+          </div>
         </div>
+
+        {skippedSearchProviders.length > 0 ? (
+          <div className="border-b border-line bg-panel px-4 py-1.5 text-[11px] text-muted">
+            Global search skipped:{" "}
+            {skippedSearchProviders.map((s) => `${s.displayName} (${s.reason})`).join("; ")}
+          </div>
+        ) : null}
 
         <div className="flex min-h-0 flex-1">
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {activeTab.section === "home" ? (
+            {isGlobalSearchActive ||
+            activeTab.section === "provider" ||
+            activeTab.section === "partition" ||
+            activeTab.section === "trash" ? (
+              <FileExplorer
+                error={dirError}
+                hasNextPage={nextCursor !== null}
+                items={items}
+                loading={loadingDir}
+                loadingMore={loadingMore}
+                onContextMenu={(item, x, y) => setContextMenu({ item, x, y, open: true })}
+                onDragStartItems={handleDragStartItems}
+                onDropOnFolder={(folder, e) =>
+                  handleDropOnTarget(
+                    {
+                      providerId: folder.providerId,
+                      folderId: folder.id,
+                      partitionId: activeTab.partitionId,
+                    },
+                    e,
+                  )
+                }
+                onLoadMore={() => void loadExplorerItems(nextCursor, true)}
+                onOpenItem={handleOpenItem}
+                onRetry={() => void loadExplorerItems(null, false)}
+                providerLabels={providerLabels}
+              />
+            ) : activeTab.section === "favorites" ? (
+              <FavoritesView
+                favorites={favorites}
+                onOpenFavorite={(fav) =>
+                  void handleOpenRemoteShortcut(
+                    fav.providerId,
+                    fav.remoteItemId,
+                    fav.displayName,
+                    fav.isDirectory,
+                  )
+                }
+                onRemoveFavorite={(fav) =>
+                  void removeFavorite(fav.providerId, fav.remoteItemId).then(() =>
+                    setFavorites((prev) => prev.filter((x) => x.id !== fav.id)),
+                  )
+                }
+                providerLabels={providerLabels}
+              />
+            ) : activeTab.section === "recent" ? (
+              <RecentView
+                onOpenRecent={(rec) =>
+                  void handleOpenRemoteShortcut(
+                    rec.providerId,
+                    rec.remoteItemId,
+                    rec.displayName,
+                    rec.isDirectory,
+                  )
+                }
+                providerLabels={providerLabels}
+                recent={recentItems}
+              />
+            ) : activeTab.section === "home" ? (
               <div className="min-h-0 flex-1 overflow-auto px-8 py-7">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
@@ -634,32 +910,6 @@ export default function App() {
                 {savedNotice ? <p className="mt-3 text-sm text-success">{savedNotice}</p> : null}
                 {notice ? <p className="mt-3 text-sm text-danger">{notice}</p> : null}
               </div>
-            ) : activeTab.section === "provider" ||
-              activeTab.section === "partition" ||
-              activeTab.section === "trash" ? (
-              <FileExplorer
-                error={dirError}
-                hasNextPage={nextCursor !== null}
-                items={items}
-                loading={loadingDir}
-                loadingMore={loadingMore}
-                onContextMenu={(item, x, y) => setContextMenu({ item, x, y, open: true })}
-                onDragStartItems={handleDragStartItems}
-                onDropOnFolder={(folder, e) =>
-                  handleDropOnTarget(
-                    {
-                      providerId: folder.providerId,
-                      folderId: folder.id,
-                      partitionId: activeTab.partitionId,
-                    },
-                    e,
-                  )
-                }
-                onLoadMore={() => void loadExplorerItems(nextCursor, true)}
-                onOpenItem={handleOpenItem}
-                onRetry={() => void loadExplorerItems(null, false)}
-                providerLabels={providerLabels}
-              />
             ) : (
               <div className="flex flex-1 items-center justify-center text-sm text-muted">
                 Select a connected storage provider or partition from the sidebar.
@@ -680,7 +930,7 @@ export default function App() {
 
         <StatusBar
           itemSummary={
-            isExplorerSection || activeTab.section === "trash"
+            isExplorerSection || activeTab.section === "trash" || isGlobalSearchActive
               ? `${items.length} item${items.length === 1 ? "" : "s"}${
                   selectedItems.length > 0 ? ` · ${selectedItems.length} selected` : ""
                 }`
@@ -697,7 +947,9 @@ export default function App() {
       </div>
 
       <ContextMenu
-        isFavorite={false}
+        isFavorite={
+          contextMenu ? favoriteKeys.has(`${contextMenu.item.providerId}:${contextMenu.item.id}`) : false
+        }
         onClose={() => setContextMenu(null)}
         onCopy={(item) =>
           setClipboard({
@@ -733,8 +985,18 @@ export default function App() {
         onRename={(item) =>
           setPromptMode({ kind: "rename", itemId: item.id, initialName: item.name })
         }
-        onToggleFavorite={() => {}}
+        onToggleFavorite={(item) => void handleToggleFavorite(item)}
         state={contextMenu}
+      />
+
+      <ConflictDialog
+        fileName={conflictPrompt?.fileName ?? null}
+        onResolve={(choice, applyToAll) => {
+          setConflictPrompt(null);
+          conflictResolverRef.current?.({ choice, applyToAll });
+          conflictResolverRef.current = null;
+        }}
+        remainingCount={conflictPrompt?.remainingCount ?? 0}
       />
 
       <PreviewDialog
