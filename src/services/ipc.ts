@@ -15,6 +15,7 @@ import type {
 } from "../types/partitions";
 import type { ProviderCatalogEntry, ProviderRecord } from "../types/providers";
 import type { AppSettings, SortDirection, SortField } from "../types/settings";
+import type { TransferJobRecord } from "../types/transfers";
 
 export type StructuredIpcError = {
   code?: string;
@@ -115,6 +116,72 @@ export function deletePartition(partitionId: string): Promise<void> {
 
 export function refreshPartitionUsage(partitionId: string): Promise<PartitionView> {
   return invoke<PartitionView>("refresh_partition_usage", { partitionId });
+}
+
+export function listTransfers(): Promise<TransferJobRecord[]> {
+  return invoke<TransferJobRecord[]>("list_transfers");
+}
+
+export function enqueueCrossProviderTransfer(params: {
+  sourceProviderId: string;
+  sourceItemId: string;
+  sourceName: string;
+  sourcePartitionId?: string | null;
+  destinationProviderId: string;
+  destinationFolderId: string;
+  destinationPartitionId?: string | null;
+  isMove: boolean;
+}): Promise<TransferJobRecord> {
+  return invoke<TransferJobRecord>("enqueue_cross_provider_transfer", {
+    sourceProviderId: params.sourceProviderId,
+    sourceItemId: params.sourceItemId,
+    sourceName: params.sourceName,
+    sourcePartitionId: params.sourcePartitionId ?? null,
+    destinationProviderId: params.destinationProviderId,
+    destinationFolderId: params.destinationFolderId,
+    destinationPartitionId: params.destinationPartitionId ?? null,
+    isMove: params.isMove,
+  });
+}
+
+export function pickAndUploadFiles(params: {
+  destinationProviderId: string;
+  destinationFolderId: string;
+  destinationPartitionId?: string | null;
+}): Promise<TransferJobRecord[]> {
+  return invoke<TransferJobRecord[]>("pick_and_upload_files", {
+    destinationProviderId: params.destinationProviderId,
+    destinationFolderId: params.destinationFolderId,
+    destinationPartitionId: params.destinationPartitionId ?? null,
+  });
+}
+
+export function pickAndDownloadFile(params: {
+  sourceProviderId: string;
+  sourceItemId: string;
+  sourceName: string;
+}): Promise<TransferJobRecord | null> {
+  return invoke<TransferJobRecord | null>("pick_and_download_file", params);
+}
+
+export function cancelTransfer(jobId: string): Promise<void> {
+  return invoke<void>("cancel_transfer", { jobId });
+}
+
+export function pauseTransfer(jobId: string): Promise<void> {
+  return invoke<void>("pause_transfer", { jobId });
+}
+
+export function resumeTransfer(jobId: string): Promise<void> {
+  return invoke<void>("resume_transfer", { jobId });
+}
+
+export function retryTransfer(jobId: string): Promise<TransferJobRecord> {
+  return invoke<TransferJobRecord>("retry_transfer", { jobId });
+}
+
+export function clearCompletedTransfers(): Promise<number> {
+  return invoke<number>("clear_completed_transfers");
 }
 
 export function vfsGetCapabilities(providerId: string): Promise<ProviderCapabilities> {

@@ -12,6 +12,7 @@
     "allow-update-settings",
     "allow-provider-management",
     "allow-partition-management",
+    "allow-transfer-management",
     "allow-vfs-operations"
   ]
 }

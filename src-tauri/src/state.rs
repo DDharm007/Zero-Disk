@@ -6,6 +6,7 @@ use crate::database::Database;
 use crate::filesystem::service::FilesystemService;
 use crate::identity::TerminalIdentity;
 use crate::partitions::PartitionManager;
+use crate::transfers::manager::TransferManager;
 
 pub struct AppState {
     pub data_dir: PathBuf,
@@ -13,5 +14,6 @@ pub struct AppState {
     pub fs: Arc<FilesystemService>,
     pub auth: Arc<AuthManager>,
     pub partitions: Arc<PartitionManager>,
+    pub transfers: Arc<TransferManager>,
     pub identity: Mutex<TerminalIdentity>,
 }

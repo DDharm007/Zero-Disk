@@ -8,6 +8,7 @@ mod partitions;
 mod providers;
 mod security;
 mod state;
+mod transfers;
 
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use security::keyring_store::OsKeyringStore;
 use state::AppState;
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
+use transfers::manager::TransferManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -45,6 +47,12 @@ pub fn run() {
                 tracing::warn!(error = %err, "failed to restore one or more cloud providers");
             }
             let partitions = Arc::new(PartitionManager::new(db.clone(), fs.clone()));
+            let transfers = Arc::new(TransferManager::new(
+                db.clone(),
+                fs.clone(),
+                partitions.clone(),
+                Some(app.handle().clone()),
+            ));
             tracing::info!(terminal_id = %loaded.terminal_id, "installation identity ready");
             app.manage(AppState {
                 data_dir,
@@ -52,6 +60,7 @@ pub fn run() {
                 fs,
                 auth,
                 partitions,
+                transfers,
                 identity: std::sync::Mutex::new(loaded),
             });
             Ok(())
@@ -72,6 +81,15 @@ pub fn run() {
             commands::update_partition,
             commands::delete_partition,
             commands::refresh_partition_usage,
+            commands::list_transfers,
+            commands::enqueue_cross_provider_transfer,
+            commands::pick_and_upload_files,
+            commands::pick_and_download_file,
+            commands::cancel_transfer,
+            commands::pause_transfer,
+            commands::resume_transfer,
+            commands::retry_transfer,
+            commands::clear_completed_transfers,
             commands::vfs_get_capabilities,
             commands::vfs_get_quota,
             commands::vfs_list_dir,

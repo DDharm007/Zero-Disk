@@ -10,7 +10,7 @@ use crate::errors::AppError;
 use crate::filesystem::model::{
     CloudFile, DirectoryPage, ProviderCapabilities, ProviderType, StorageQuota, UploadSession,
 };
-use crate::filesystem::traits::{StorageBackend, StorageError};
+use crate::filesystem::traits::{BoxChunkStream, StorageBackend, StorageError};
 
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
@@ -428,6 +428,35 @@ impl StorageBackend for WebDavBackend {
 
     async fn abort_upload_session(&self, _session: &UploadSession) -> Result<(), StorageError> {
         Ok(())
+    }
+
+    async fn upload_stream(
+        &self,
+        parent_id: &str,
+        name: &str,
+        mime_type: &str,
+        total_size: Option<u64>,
+        stream: BoxChunkStream,
+    ) -> Result<CloudFile, StorageError> {
+        let parent_rel = self.normalize_item_path(parent_id)?;
+        let child_rel = join_rel_path(&parent_rel, name)?;
+        let url = self.full_url(&child_rel)?;
+        let body = reqwest::Body::wrap_stream(stream);
+        let mut req = self
+            .http
+            .put(&url)
+            .basic_auth(&self.username, Some(&self.password))
+            .header("Content-Type", mime_type)
+            .body(body);
+        if let Some(len) = total_size {
+            req = req.header("Content-Length", len.to_string());
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| StorageError::Network(e.to_string()))?;
+        ensure_webdav_success(resp).await?;
+        self.get_metadata(&child_rel).await
     }
 
     async fn rename(&self, item_id: &str, new_name: &str) -> Result<CloudFile, StorageError> {

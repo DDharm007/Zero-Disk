@@ -1,7 +1,7 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::database::repositories::{AppSettings, ProviderRecord};
+use crate::database::repositories::{AppSettings, ProviderRecord, TransferJobRecord};
 use crate::errors::AppError;
 use crate::filesystem::model::{
     CloudFile, DirectoryPage, PreviewPayload, ProviderCapabilities, ProviderType, SortDirection,
@@ -139,6 +139,127 @@ pub async fn refresh_partition_usage(
     partition_id: String,
 ) -> Result<PartitionView, AppError> {
     state.partitions.refresh_usage(&partition_id).await
+}
+
+#[tauri::command]
+pub fn list_transfers(state: State<AppState>) -> Result<Vec<TransferJobRecord>, AppError> {
+    state.transfers.list_jobs()
+}
+
+#[tauri::command]
+pub async fn enqueue_cross_provider_transfer(
+    state: State<'_, AppState>,
+    source_provider_id: String,
+    source_item_id: String,
+    source_name: String,
+    source_partition_id: Option<String>,
+    destination_provider_id: String,
+    destination_folder_id: String,
+    destination_partition_id: Option<String>,
+    is_move: bool,
+) -> Result<TransferJobRecord, AppError> {
+    state
+        .transfers
+        .enqueue_cross_provider(
+            source_provider_id,
+            source_item_id,
+            source_name,
+            source_partition_id,
+            destination_provider_id,
+            destination_folder_id,
+            destination_partition_id,
+            is_move,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn pick_and_upload_files(
+    state: State<'_, AppState>,
+    destination_provider_id: String,
+    destination_folder_id: String,
+    destination_partition_id: Option<String>,
+) -> Result<Vec<TransferJobRecord>, AppError> {
+    let paths = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Select files to upload to ZeroDisk cloud storage")
+            .pick_files()
+    })
+    .await
+    .map_err(|e| AppError::Invalid(e.to_string()))?;
+
+    let Some(paths) = paths else {
+        return Ok(vec![]);
+    };
+    let mut jobs = Vec::new();
+    for path in paths {
+        let job = state
+            .transfers
+            .enqueue_upload_path(
+                path,
+                destination_provider_id.clone(),
+                destination_folder_id.clone(),
+                destination_partition_id.clone(),
+            )
+            .await?;
+        jobs.push(job);
+    }
+    Ok(jobs)
+}
+
+#[tauri::command]
+pub async fn pick_and_download_file(
+    state: State<'_, AppState>,
+    source_provider_id: String,
+    source_item_id: String,
+    source_name: String,
+) -> Result<Option<TransferJobRecord>, AppError> {
+    let default_name = source_name.clone();
+    let save_path = tokio::task::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title("Save cloud file to local computer")
+            .set_file_name(&default_name)
+            .save_file()
+    })
+    .await
+    .map_err(|e| AppError::Invalid(e.to_string()))?;
+
+    let Some(save_path) = save_path else {
+        return Ok(None);
+    };
+    let job = state
+        .transfers
+        .enqueue_download_path(source_provider_id, source_item_id, source_name, save_path)
+        .await?;
+    Ok(Some(job))
+}
+
+#[tauri::command]
+pub fn cancel_transfer(state: State<AppState>, job_id: String) -> Result<(), AppError> {
+    state.transfers.cancel_job(&job_id)
+}
+
+#[tauri::command]
+pub fn pause_transfer(state: State<AppState>, job_id: String) -> Result<(), AppError> {
+    state.transfers.pause_job(&job_id)
+}
+
+#[tauri::command]
+pub fn resume_transfer(state: State<AppState>, job_id: String) -> Result<(), AppError> {
+    state.transfers.resume_job(&job_id)
+}
+
+#[tauri::command]
+pub async fn retry_transfer(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<TransferJobRecord, AppError> {
+    state.transfers.retry_job(&job_id).await
+}
+
+#[tauri::command]
+pub fn clear_completed_transfers(state: State<AppState>) -> Result<usize, AppError> {
+    state.transfers.clear_completed()
 }
 
 #[tauri::command]

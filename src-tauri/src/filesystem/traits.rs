@@ -1,5 +1,10 @@
+use std::pin::Pin;
+
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures_util::Stream;
+
+pub type BoxChunkStream = Pin<Box<dyn Stream<Item = Result<Bytes, StorageError>> + Send>>;
 
 use crate::errors::AppError;
 use crate::filesystem::model::{
@@ -112,6 +117,23 @@ pub trait StorageBackend: Send + Sync {
     ) -> Result<Option<CloudFile>, StorageError>;
 
     async fn abort_upload_session(&self, session: &UploadSession) -> Result<(), StorageError>;
+
+    async fn upload_stream(
+        &self,
+        parent_id: &str,
+        name: &str,
+        mime_type: &str,
+        _total_size: Option<u64>,
+        mut stream: BoxChunkStream,
+    ) -> Result<CloudFile, StorageError> {
+        use futures_util::StreamExt;
+        let mut collected = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            collected.extend_from_slice(&chunk?);
+        }
+        self.upload_simple(parent_id, name, mime_type, Bytes::from(collected))
+            .await
+    }
 
     async fn rename(&self, item_id: &str, new_name: &str) -> Result<CloudFile, StorageError>;
 

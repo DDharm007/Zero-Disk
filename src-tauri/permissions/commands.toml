@@ -46,6 +46,21 @@ commands.allow = [
 ]
 
 [[permission]]
+identifier = "allow-transfer-management"
+description = "Allows queueing, monitoring, and controlling bounded RAM cloud transfers."
+commands.allow = [
+  "list_transfers",
+  "enqueue_cross_provider_transfer",
+  "pick_and_upload_files",
+  "pick_and_download_file",
+  "cancel_transfer",
+  "pause_transfer",
+  "resume_transfer",
+  "retry_transfer",
+  "clear_completed_transfers"
+]
+
+[[permission]]
 identifier = "allow-vfs-operations"
 description = "Allows virtual filesystem operations through the centralized backend."
 commands.allow = [
