@@ -391,6 +391,18 @@ pub async fn vfs_global_search(
 }
 
 #[tauri::command]
+pub fn clear_metadata_cache(state: State<AppState>) {
+    state.fs.clear_cache();
+}
+
+#[tauri::command]
+pub fn confirm_app_exit(app: tauri::AppHandle, state: State<AppState>) {
+    state.transfers.cancel_all_active();
+    let _ = state.db.checkpoint();
+    app.exit(0);
+}
+
+#[tauri::command]
 pub fn vfs_get_capabilities(
     state: State<AppState>,
     provider_id: String,
@@ -416,12 +428,13 @@ pub async fn vfs_list_dir(
     limit: Option<usize>,
     sort_by: Option<SortField>,
     sort_direction: Option<SortDirection>,
+    force_refresh: Option<bool>,
 ) -> Result<DirectoryPage, AppError> {
     let provider_id = validate_resource_id(&provider_id, "providerId")?;
     let directory_id = validate_resource_id(&directory_id, "directoryId")?;
     state
         .fs
-        .list_dir(
+        .list_dir_with_refresh(
             &provider_id,
             &directory_id,
             partition_id.as_deref(),
@@ -429,6 +442,7 @@ pub async fn vfs_list_dir(
             limit.unwrap_or(100),
             sort_by,
             sort_direction,
+            force_refresh.unwrap_or(false),
         )
         .await
 }

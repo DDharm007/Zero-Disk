@@ -306,7 +306,7 @@ impl PartitionManager {
             loop {
                 let page = self
                     .fs
-                    .list_dir(provider_id, &dir_id, None, cursor.as_deref(), 200, None, None)
+                    .list_dir_with_refresh(provider_id, &dir_id, None, cursor.as_deref(), 200, None, None, true)
                     .await?;
                 for item in page.items {
                     if item.is_directory {

@@ -1,4 +1,5 @@
 mod auth;
+mod cache;
 mod commands;
 mod database;
 mod errors;
@@ -18,7 +19,7 @@ use filesystem::service::FilesystemService;
 use partitions::PartitionManager;
 use security::keyring_store::OsKeyringStore;
 use state::AppState;
-use tauri::Manager;
+use tauri::{Emitter, Manager, WindowEvent};
 use tracing_subscriber::EnvFilter;
 use transfers::manager::TransferManager;
 
@@ -65,6 +66,18 @@ pub fn run() {
             });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                let active = state.transfers.active_count();
+                if active > 0 {
+                    api.prevent_close();
+                    let _ = window.emit("app://close-requested", active);
+                } else {
+                    let _ = state.db.checkpoint();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::ipc_ping,
             commands::get_identity,
@@ -108,7 +121,9 @@ pub fn run() {
             commands::add_favorite,
             commands::remove_favorite,
             commands::list_recent_items,
-            commands::record_recent_item
+            commands::record_recent_item,
+            commands::clear_metadata_cache,
+            commands::confirm_app_exit
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZeroDisk");

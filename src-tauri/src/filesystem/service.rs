@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use base64::Engine;
 
+use crate::cache::MetadataCache;
 use crate::database::Database;
 use crate::errors::AppError;
 use crate::filesystem::model::{
@@ -18,6 +19,7 @@ const PREVIEW_MAX_BYTES: usize = 2 * 1024 * 1024;
 pub struct FilesystemService {
     db: Arc<Database>,
     backends: RwLock<HashMap<String, Arc<dyn StorageBackend>>>,
+    cache: MetadataCache,
 }
 
 #[allow(dead_code)]
@@ -26,7 +28,21 @@ impl FilesystemService {
         Self {
             db,
             backends: RwLock::new(HashMap::new()),
+            cache: MetadataCache::new(),
         }
+    }
+
+    pub fn clear_cache(&self) {
+        self.cache.clear_all();
+    }
+
+    fn cache_ttl(&self) -> Duration {
+        let secs = self
+            .db
+            .get_settings()
+            .map(|s| s.cache_ttl_seconds)
+            .unwrap_or(60);
+        Duration::from_secs(secs)
     }
 
     pub fn register_backend(&self, provider_id: String, backend: Arc<dyn StorageBackend>) -> Result<(), AppError> {
@@ -38,6 +54,7 @@ impl FilesystemService {
     pub fn unregister_backend(&self, provider_id: &str) -> Result<(), AppError> {
         let mut map = self.backends.write().map_err(|_| AppError::Lock)?;
         map.remove(provider_id);
+        self.cache.invalidate_provider(provider_id);
         Ok(())
     }
 
@@ -79,13 +96,54 @@ impl FilesystemService {
         sort_by: Option<SortField>,
         sort_direction: Option<SortDirection>,
     ) -> Result<DirectoryPage, AppError> {
+        self.list_dir_with_refresh(
+            provider_id,
+            directory_id,
+            partition_id,
+            cursor,
+            limit,
+            sort_by,
+            sort_direction,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_dir_with_refresh(
+        &self,
+        provider_id: &str,
+        directory_id: &str,
+        partition_id: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+        sort_by: Option<SortField>,
+        sort_direction: Option<SortDirection>,
+        force_refresh: bool,
+    ) -> Result<DirectoryPage, AppError> {
         let backend = self.get_backend(provider_id)?;
         if let Some(pid) = partition_id {
             self.verify_partition_scope(pid, provider_id, directory_id, &backend)
                 .await?;
         }
         let capped_limit = limit.clamp(1, 500);
-        let mut page = with_timeout(backend.list_dir(directory_id, cursor, capped_limit)).await?;
+        let cache_key = MetadataCache::dir_key(provider_id, directory_id, cursor, capped_limit);
+        let mut page = if !force_refresh {
+            if let Some(hit) = self.cache.get_dir(&cache_key, self.cache_ttl()) {
+                hit
+            } else {
+                let fetched =
+                    with_timeout(backend.list_dir(directory_id, cursor, capped_limit)).await?;
+                self.cache.put_dir(cache_key, fetched.clone());
+                fetched
+            }
+        } else {
+            self.cache.invalidate_provider(provider_id);
+            let fetched =
+                with_timeout(backend.list_dir(directory_id, cursor, capped_limit)).await?;
+            self.cache.put_dir(cache_key, fetched.clone());
+            fetched
+        };
         if let Some(field) = sort_by {
             sort_items(&mut page.items, field, sort_direction.unwrap_or(SortDirection::Asc));
         }
@@ -144,7 +202,9 @@ impl FilesystemService {
                 "Destination folder does not allow creating subfolders.".into(),
             ));
         }
-        with_timeout(backend.create_directory(parent_id, &clean_name)).await
+        let created = with_timeout(backend.create_directory(parent_id, &clean_name)).await?;
+        self.cache.invalidate_provider(provider_id);
+        Ok(created)
     }
 
     pub async fn rename(
@@ -167,7 +227,9 @@ impl FilesystemService {
                 "This item cannot be renamed on the provider.".into(),
             ));
         }
-        with_timeout(backend.rename(item_id, &clean_name)).await
+        let renamed = with_timeout(backend.rename(item_id, &clean_name)).await?;
+        self.cache.invalidate_provider(provider_id);
+        Ok(renamed)
     }
 
     pub async fn delete(
@@ -194,7 +256,9 @@ impl FilesystemService {
                 "This item cannot be deleted on the provider.".into(),
             ));
         }
-        with_timeout(backend.delete(item_id, permanent)).await
+        with_timeout(backend.delete(item_id, permanent)).await?;
+        self.cache.invalidate_provider(provider_id);
+        Ok(())
     }
 
     pub async fn restore(&self, provider_id: &str, item_id: &str) -> Result<CloudFile, AppError> {
@@ -204,7 +268,9 @@ impl FilesystemService {
                 "This provider does not support restoring items from trash.".into(),
             ));
         }
-        with_timeout(backend.restore(item_id)).await
+        let restored = with_timeout(backend.restore(item_id)).await?;
+        self.cache.invalidate_provider(provider_id);
+        Ok(restored)
     }
 
     pub async fn move_item(
@@ -239,7 +305,9 @@ impl FilesystemService {
                 "Destination folder is not writable.".into(),
             ));
         }
-        with_timeout(backend.move_item(item_id, destination_parent_id)).await
+        let moved = with_timeout(backend.move_item(item_id, destination_parent_id)).await?;
+        self.cache.invalidate_provider(provider_id);
+        Ok(moved)
     }
 
     pub async fn copy_same_provider(

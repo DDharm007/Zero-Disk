@@ -82,5 +82,7 @@ commands.allow = [
   "add_favorite",
   "remove_favorite",
   "list_recent_items",
-  "record_recent_item"
+  "record_recent_item",
+  "clear_metadata_cache",
+  "confirm_app_exit"
 ]

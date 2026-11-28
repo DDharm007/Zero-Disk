@@ -245,6 +245,14 @@ export function vfsGlobalSearch(
   });
 }
 
+export function clearMetadataCache(): Promise<void> {
+  return invoke<void>("clear_metadata_cache");
+}
+
+export function confirmAppExit(): Promise<void> {
+  return invoke<void>("confirm_app_exit");
+}
+
 export function vfsGetCapabilities(providerId: string): Promise<ProviderCapabilities> {
   return invoke<ProviderCapabilities>("vfs_get_capabilities", { providerId });
 }
@@ -261,6 +269,7 @@ export function vfsListDir(params: {
   limit?: number;
   sortBy?: SortField;
   sortDirection?: SortDirection;
+  forceRefresh?: boolean;
 }): Promise<DirectoryPage> {
   return invoke<DirectoryPage>("vfs_list_dir", {
     providerId: params.providerId,
@@ -270,6 +279,7 @@ export function vfsListDir(params: {
     limit: params.limit ?? 100,
     sortBy: params.sortBy ?? null,
     sortDirection: params.sortDirection ?? null,
+    forceRefresh: params.forceRefresh ?? false,
   });
 }
 
