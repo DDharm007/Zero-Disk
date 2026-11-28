@@ -1,4 +1,15 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Component, type ErrorInfo, type ReactNode } from "react";
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+      staleTime: 15_000,
+    },
+  },
+});
 
 type BoundaryProps = {
   children: ReactNode;
@@ -38,6 +49,6 @@ export class AppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
       );
     }
 
-    return this.props.children;
+    return <QueryClientProvider client={queryClient}>{this.props.children}</QueryClientProvider>;
   }
 }

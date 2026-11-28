@@ -1,0 +1,411 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useExplorerStore } from "../../stores/explorerStore";
+import type { CloudFile } from "../../types/filesystem";
+import type { SortField, ViewMode } from "../../types/settings";
+import { fileIconClass, formatBytes, formatDate, splitFileName } from "../../utils/format";
+
+type FileExplorerProps = {
+  items: CloudFile[];
+  loading: boolean;
+  error: string | null;
+  hasNextPage: boolean;
+  loadingMore: boolean;
+  providerLabels: Record<string, string>;
+  onLoadMore: () => void;
+  onRetry: () => void;
+  onOpenItem: (item: CloudFile) => void;
+  onContextMenu: (item: CloudFile, x: number, y: number) => void;
+  onDragStartItems: (items: CloudFile[], event: DragEvent) => void;
+  onDropOnFolder: (folder: CloudFile, event: DragEvent) => void;
+};
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function FileExplorer({
+  items,
+  loading,
+  error,
+  hasNextPage,
+  loadingMore,
+  providerLabels,
+  onLoadMore,
+  onRetry,
+  onOpenItem,
+  onContextMenu,
+  onDragStartItems,
+  onDropOnFolder,
+}: FileExplorerProps) {
+  const activeTab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
+  const toggleSelection = useExplorerStore((s) => s.toggleSelection);
+  const setSort = useExplorerStore((s) => s.setSort);
+
+  const selectedIds = activeTab?.selectedIds ?? [];
+  const viewMode: ViewMode = activeTab?.viewMode ?? "list";
+  const sortBy: SortField = activeTab?.sortBy ?? "name";
+  const sortDirection = activeTab?.sortDirection ?? "asc";
+
+  const [columnParent, setColumnParent] = useState<CloudFile | null>(null);
+  const [sortStatusText, setSortStatusText] = useState("");
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const sortedItems = useMemo(() => {
+    const copy = [...items];
+    const factor = sortDirection === "asc" ? 1 : -1;
+    copy.sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) {
+        return a.isDirectory ? -1 : 1;
+      }
+      let cmp = 0;
+      switch (sortBy) {
+        case "name":
+          cmp = collator.compare(a.name, b.name);
+          break;
+        case "size":
+          cmp = (a.size ?? 0) - (b.size ?? 0);
+          break;
+        case "modifiedAt":
+          cmp = (a.modifiedAt ?? "").localeCompare(b.modifiedAt ?? "");
+          break;
+        case "mimeType":
+          cmp = collator.compare(a.mimeType, b.mimeType);
+          break;
+      }
+      return cmp !== 0 ? cmp * factor : a.id.localeCompare(b.id);
+    });
+    return copy;
+  }, [items, sortBy, sortDirection]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: sortedItems.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => 36,
+    overscan: 12,
+  });
+
+  function handleSort(field: SortField, label: string) {
+    const nextDir = sortBy === field && sortDirection === "asc" ? "desc" : "asc";
+    setSort(field, nextDir);
+    setSortStatusText(
+      `Sorted by ${label}, ${nextDir === "asc" ? "ascending" : "descending"}, ${sortedItems.length} items`,
+    );
+  }
+
+  function handleSelectRow(item: CloudFile, e: MouseEvent) {
+    toggleSelection(item.id, e.ctrlKey || e.metaKey);
+    if (viewMode === "columns" && item.isDirectory) {
+      setColumnParent(item);
+    }
+  }
+
+  function handleDragStart(item: CloudFile, e: DragEvent) {
+    const dragged = selectedIds.includes(item.id)
+      ? sortedItems.filter((it) => selectedIds.includes(it.id))
+      : [item];
+    onDragStartItems(dragged, e);
+  }
+
+  if (loading && items.length === 0) {
+    return (
+      <div className="flex flex-1 items-center justify-center text-sm text-muted">
+        Loading remote cloud contents…
+      </div>
+    );
+  }
+
+  if (error && items.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-sm text-danger">{error}</p>
+        <button
+          className="border border-line bg-panel px-4 py-1.5 text-xs hover:border-accent"
+          onClick={onRetry}
+          type="button"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (sortedItems.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-muted">
+        <i aria-hidden="true" className="fa-regular fa-folder-open text-2xl" />
+        <p className="text-sm text-ink">This folder is empty</p>
+        <p className="text-xs">Upload files or create a new folder to get started.</p>
+      </div>
+    );
+  }
+
+  const ariaSort = (field: SortField): "ascending" | "descending" | undefined => {
+    if (sortBy !== field) return undefined;
+    return sortDirection === "asc" ? "ascending" : "descending";
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <p className="sr-only" role="status">
+        {sortStatusText}
+      </p>
+
+      {viewMode === "list" ? (
+        <div
+          ref={scrollContainerRef}
+          aria-label="Cloud files"
+          className="min-h-0 flex-1 overflow-auto"
+          role="region"
+          tabIndex={0}
+        >
+          <table className="w-full table-fixed border-collapse text-left text-xs">
+            <caption className="sr-only">Cloud files and folders</caption>
+            <thead className="sticky top-0 z-10 border-b border-line bg-panel text-muted">
+              <tr>
+                <th aria-sort={ariaSort("name")} className="w-[44%] font-medium" scope="col">
+                  <button
+                    className="flex w-full items-center gap-1.5 px-3 py-2 text-left hover:text-ink"
+                    onClick={() => handleSort("name", "Name")}
+                    type="button"
+                  >
+                    <span>Name</span>
+                    {sortBy === "name" ? (
+                      <i
+                        aria-hidden="true"
+                        className={`fa-solid ${sortDirection === "asc" ? "fa-arrow-up" : "fa-arrow-down"} text-[10px]`}
+                      />
+                    ) : null}
+                  </button>
+                </th>
+                <th aria-sort={ariaSort("mimeType")} className="w-[16%] font-medium" scope="col">
+                  <button
+                    className="flex w-full items-center gap-1.5 px-2 py-2 text-left hover:text-ink"
+                    onClick={() => handleSort("mimeType", "Type")}
+                    type="button"
+                  >
+                    <span>Type</span>
+                  </button>
+                </th>
+                <th aria-sort={ariaSort("size")} className="w-[12%] font-medium" scope="col">
+                  <button
+                    className="flex w-full items-center gap-1.5 px-2 py-2 text-left hover:text-ink"
+                    onClick={() => handleSort("size", "Size")}
+                    type="button"
+                  >
+                    <span>Size</span>
+                  </button>
+                </th>
+                <th aria-sort={ariaSort("modifiedAt")} className="w-[14%] font-medium" scope="col">
+                  <button
+                    className="flex w-full items-center gap-1.5 px-2 py-2 text-left hover:text-ink"
+                    onClick={() => handleSort("modifiedAt", "Modified")}
+                    type="button"
+                  >
+                    <span>Modified</span>
+                  </button>
+                </th>
+                <th className="w-[14%] px-2 py-2 font-medium" scope="col">
+                  Provider
+                </th>
+              </tr>
+            </thead>
+            <tbody
+              style={{
+                height: `${rowVirtualizer.getTotalSize()}px`,
+                position: "relative",
+              }}
+            >
+              {rowVirtualizer.getVirtualItems().map((vRow) => {
+                const item = sortedItems[vRow.index];
+                const isSelected = selectedIds.includes(item.id);
+                const { stem, ext } = splitFileName(item.name, item.isDirectory);
+                return (
+                  <tr
+                    key={item.id}
+                    aria-selected={isSelected}
+                    className={`absolute left-0 flex w-full cursor-default items-center border-b border-line/60 ${
+                      isSelected ? "bg-accent/15 text-ink" : "hover:bg-panel-2"
+                    }`}
+                    draggable
+                    onClick={(e) => handleSelectRow(item, e)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      if (!isSelected) toggleSelection(item.id, false);
+                      onContextMenu(item, e.clientX, e.clientY);
+                    }}
+                    onDoubleClick={() => onOpenItem(item)}
+                    onDragOver={(e) => {
+                      if (item.isDirectory && item.canWrite) e.preventDefault();
+                    }}
+                    onDragStart={(e) => handleDragStart(item, e)}
+                    onDrop={(e) => {
+                      if (item.isDirectory && item.canWrite) onDropOnFolder(item, e);
+                    }}
+                    style={{
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                  >
+                    <td className="flex w-[44%] min-w-0 items-center justify-between gap-2 px-3 py-1.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <i aria-hidden="true" className={`${fileIconClass(item.mimeType, item.isDirectory)} shrink-0 text-sm`} />
+                        <span className="flex min-w-0 whitespace-nowrap">
+                          <span className="overflow-hidden text-ellipsis">{stem}</span>
+                          {ext ? <span className="shrink-0">{ext}</span> : null}
+                        </span>
+                      </div>
+                      <button
+                        aria-haspopup="menu"
+                        aria-label={`Actions for ${item.name}`}
+                        className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center text-muted hover:text-ink"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          onContextMenu(item, rect.left, rect.bottom);
+                        }}
+                        type="button"
+                      >
+                        <i aria-hidden="true" className="fa-solid fa-ellipsis-vertical text-[11px]" />
+                      </button>
+                    </td>
+                    <td className="w-[16%] truncate px-2 text-muted">
+                      {item.isDirectory ? "Folder" : item.mimeType}
+                    </td>
+                    <td className="w-[12%] truncate px-2 text-muted">
+                      {item.isDirectory ? "—" : formatBytes(item.size)}
+                    </td>
+                    <td className="w-[14%] truncate px-2 text-muted">
+                      {formatDate(item.modifiedAt)}
+                    </td>
+                    <td className="w-[14%] truncate px-2 text-muted">
+                      {providerLabels[item.providerId] ?? item.providerId}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {viewMode === "grid" ? (
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3">
+            {sortedItems.map((item) => {
+              const isSelected = selectedIds.includes(item.id);
+              return (
+                <div
+                  key={item.id}
+                  className={`flex flex-col border p-3 text-xs ${
+                    isSelected
+                      ? "border-accent bg-accent/15"
+                      : "border-line bg-panel hover:border-muted"
+                  }`}
+                  draggable
+                  onClick={(e) => handleSelectRow(item, e)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (!isSelected) toggleSelection(item.id, false);
+                    onContextMenu(item, e.clientX, e.clientY);
+                  }}
+                  onDoubleClick={() => onOpenItem(item)}
+                  onDragOver={(e) => {
+                    if (item.isDirectory && item.canWrite) e.preventDefault();
+                  }}
+                  onDragStart={(e) => handleDragStart(item, e)}
+                  onDrop={(e) => {
+                    if (item.isDirectory && item.canWrite) onDropOnFolder(item, e);
+                  }}
+                >
+                  <div className="flex items-start justify-between">
+                    <i
+                      aria-hidden="true"
+                      className={`${fileIconClass(item.mimeType, item.isDirectory)} text-xl`}
+                    />
+                    <button
+                      aria-haspopup="menu"
+                      aria-label={`Actions for ${item.name}`}
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center text-muted hover:text-ink"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        onContextMenu(item, rect.left, rect.bottom);
+                      }}
+                      type="button"
+                    >
+                      <i aria-hidden="true" className="fa-solid fa-ellipsis-vertical text-[11px]" />
+                    </button>
+                  </div>
+                  <div className="mt-3 truncate font-medium text-ink" title={item.name}>
+                    {item.name}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    {item.isDirectory ? "Folder" : formatBytes(item.size)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {viewMode === "columns" ? (
+        <div className="flex min-h-0 flex-1 divide-x divide-line overflow-x-auto">
+          <div className="w-72 shrink-0 overflow-y-auto bg-panel">
+            {sortedItems.map((item) => {
+              const isSelected = selectedIds.includes(item.id);
+              return (
+                <button
+                  key={item.id}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs ${
+                    isSelected ? "bg-accent/15 text-ink" : "hover:bg-panel-2"
+                  }`}
+                  onClick={(e) => handleSelectRow(item, e)}
+                  onDoubleClick={() => onOpenItem(item)}
+                  type="button"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <i aria-hidden="true" className={fileIconClass(item.mimeType, item.isDirectory)} />
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                  {item.isDirectory ? (
+                    <i aria-hidden="true" className="fa-solid fa-chevron-right text-[10px] text-muted" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-1 flex-col justify-center px-6 text-xs text-muted">
+            {columnParent ? (
+              <div>
+                <p className="font-medium text-ink">{columnParent.name}</p>
+                <p className="mt-1">Double-click to open this folder inside the active tab.</p>
+                <button
+                  className="mt-3 border border-line bg-panel px-3 py-1.5 text-ink hover:border-accent"
+                  onClick={() => onOpenItem(columnParent)}
+                  type="button"
+                >
+                  Open {columnParent.name}
+                </button>
+              </div>
+            ) : (
+              <p>Select a folder to preview or double-click any item to open it.</p>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {hasNextPage ? (
+        <div className="flex justify-center border-t border-line bg-panel py-2">
+          <button
+            className="border border-line px-4 py-1 text-xs hover:border-accent disabled:opacity-50"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+            type="button"
+          >
+            {loadingMore ? "Loading more…" : "Load more items"}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
