@@ -11,6 +11,9 @@ mod security;
 mod state;
 mod transfers;
 
+#[cfg(test)]
+mod integration_tests;
+
 use std::sync::Arc;
 
 use auth::AuthManager;
