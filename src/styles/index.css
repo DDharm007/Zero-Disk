@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  --zd-canvas-light: #fafafa;
+  --zd-canvas-dark: #09090b;
+  --zd-panel-light: #ffffff;
+  --zd-panel-dark: #111114;
+  --zd-panel-2-light: #f4f4f5;
+  --zd-panel-2-dark: #0c0c0e;
+  --zd-line-light: #e4e4e7;
+  --zd-line-dark: #27272a;
+  --zd-ink-light: #18181b;
+  --zd-ink-dark: #f4f4f5;
+  --zd-muted-light: #52525b;
+  --zd-muted-dark: #a1a1aa;
+  --zd-accent-light: #6d28d9;
+  --zd-accent-dark: #7c3aed;
+  --zd-success-light: #15803d;
+  --zd-success-dark: #22c55e;
+  --zd-warning-light: #b45309;
+  --zd-warning-dark: #eab308;
+  --zd-danger-light: #b91c1c;
+  --zd-danger-dark: #ef4444;
+
+  --zd-canvas: var(--zd-canvas-light);
+  --zd-panel: var(--zd-panel-light);
+  --zd-panel-2: var(--zd-panel-2-light);
+  --zd-line: var(--zd-line-light);
+  --zd-ink: var(--zd-ink-light);
+  --zd-muted: var(--zd-muted-light);
+  --zd-accent: var(--zd-accent-light);
+  --zd-success: var(--zd-success-light);
+  --zd-warning: var(--zd-warning-light);
+  --zd-danger: var(--zd-danger-light);
+
+  @media (prefers-color-scheme: dark) {
+    --zd-canvas: var(--zd-canvas-dark);
+    --zd-panel: var(--zd-panel-dark);
+    --zd-panel-2: var(--zd-panel-2-dark);
+    --zd-line: var(--zd-line-dark);
+    --zd-ink: var(--zd-ink-dark);
+    --zd-muted: var(--zd-muted-dark);
+    --zd-accent: var(--zd-accent-dark);
+    --zd-success: var(--zd-success-dark);
+    --zd-warning: var(--zd-warning-dark);
+    --zd-danger: var(--zd-danger-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --zd-canvas: light-dark(var(--zd-canvas-light), var(--zd-canvas-dark));
+    --zd-panel: light-dark(var(--zd-panel-light), var(--zd-panel-dark));
+    --zd-panel-2: light-dark(var(--zd-panel-2-light), var(--zd-panel-2-dark));
+    --zd-line: light-dark(var(--zd-line-light), var(--zd-line-dark));
+    --zd-ink: light-dark(var(--zd-ink-light), var(--zd-ink-dark));
+    --zd-muted: light-dark(var(--zd-muted-light), var(--zd-muted-dark));
+    --zd-accent: light-dark(var(--zd-accent-light), var(--zd-accent-dark));
+    --zd-success: light-dark(var(--zd-success-light), var(--zd-success-dark));
+    --zd-warning: light-dark(var(--zd-warning-light), var(--zd-warning-dark));
+    --zd-danger: light-dark(var(--zd-danger-light), var(--zd-danger-dark));
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  accent-color: var(--zd-accent);
+  scrollbar-color: var(--zd-line) var(--zd-panel-2);
+}
+
+@theme inline {
+  --font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: var(--zd-canvas);
+  --color-panel: var(--zd-panel);
+  --color-panel-2: var(--zd-panel-2);
+  --color-line: var(--zd-line);
+  --color-ink: var(--zd-ink);
+  --color-muted: var(--zd-muted);
+  --color-accent: var(--zd-accent);
+  --color-success: var(--zd-success);
+  --color-warning: var(--zd-warning);
+  --color-danger: var(--zd-danger);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--zd-canvas);
+  color: var(--zd-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 0.55);
+}
+
+[popover]:is(:popover-open, .\:popover-open) {
+  display: block;
+}
+
+@supports not selector(:popover-open) {
+  [popover]:not(.\:popover-open) {
+    display: none;
+  }
+}

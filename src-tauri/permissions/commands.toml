@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "allow-ipc-ping"
+description = "Allows the frontend to check that the backend is reachable."
+commands.allow = ["ipc_ping"]
+
+[[permission]]
+identifier = "allow-get-identity"
+description = "Allows reading the installation identity."
+commands.allow = ["get_identity"]
+
+[[permission]]
+identifier = "allow-set-display-name"
+description = "Allows updating the installation display name."
+commands.allow = ["set_display_name"]
