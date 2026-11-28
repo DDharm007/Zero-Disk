@@ -8,6 +8,9 @@ use crate::filesystem::model::{
     SortField, StorageQuota,
 };
 use crate::identity::TerminalIdentity;
+use crate::partitions::{
+    CreatePartitionRequest, PartitionView, UpdatePartitionRequest,
+};
 use crate::providers::{self, ProviderCatalogEntry};
 use crate::state::AppState;
 
@@ -102,6 +105,40 @@ pub async fn disconnect_provider(
     provider_id: String,
 ) -> Result<(), AppError> {
     state.auth.disconnect_provider(&provider_id).await
+}
+
+#[tauri::command]
+pub fn list_partitions(state: State<AppState>) -> Result<Vec<PartitionView>, AppError> {
+    state.partitions.list_partitions()
+}
+
+#[tauri::command]
+pub async fn create_partition(
+    state: State<'_, AppState>,
+    request: CreatePartitionRequest,
+) -> Result<PartitionView, AppError> {
+    state.partitions.create_partition(request).await
+}
+
+#[tauri::command]
+pub async fn update_partition(
+    state: State<'_, AppState>,
+    request: UpdatePartitionRequest,
+) -> Result<PartitionView, AppError> {
+    state.partitions.update_partition(request).await
+}
+
+#[tauri::command]
+pub fn delete_partition(state: State<AppState>, partition_id: String) -> Result<(), AppError> {
+    state.partitions.delete_partition_metadata(&partition_id)
+}
+
+#[tauri::command]
+pub async fn refresh_partition_usage(
+    state: State<'_, AppState>,
+    partition_id: String,
+) -> Result<PartitionView, AppError> {
+    state.partitions.refresh_usage(&partition_id).await
 }
 
 #[tauri::command]

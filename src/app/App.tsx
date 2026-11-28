@@ -2,22 +2,29 @@ import { useEffect, useState, type FormEvent } from "react";
 import { StatusBar } from "../components/layout/StatusBar";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import { Toolbar } from "../components/toolbar/Toolbar";
+import { PartitionDetailsDialog } from "../features/partitions/PartitionDetailsDialog";
+import { PartitionWizardDialog } from "../features/partitions/PartitionWizardDialog";
 import { ProviderDialog } from "../features/providers/ProviderDialog";
 import {
   disconnectProvider,
   extractErrorMessage,
   getIdentity,
   listConnectedProviders,
+  listPartitions,
   pingBackend,
   setDisplayName,
 } from "../services/ipc";
 import type { TerminalIdentity } from "../types/identity";
+import type { PartitionView } from "../types/partitions";
 import type { ProviderRecord } from "../types/providers";
 
 export default function App() {
   const [identity, setIdentity] = useState<TerminalIdentity | null>(null);
   const [providers, setProviders] = useState<ProviderRecord[]>([]);
+  const [partitions, setPartitions] = useState<PartitionView[]>([]);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [editingPartition, setEditingPartition] = useState<PartitionView | null>(null);
   const [draftName, setDraftName] = useState("");
   const [backendStatus, setBackendStatus] = useState("Checking backend…");
   const [backendConnected, setBackendConnected] = useState(false);
@@ -30,10 +37,11 @@ export default function App() {
 
     async function load() {
       try {
-        const [ping, loaded, connected] = await Promise.all([
+        const [ping, loaded, connected, loadedPartitions] = await Promise.all([
           pingBackend(),
           getIdentity(),
           listConnectedProviders(),
+          listPartitions(),
         ]);
         if (cancelled) return;
         setBackendConnected(ping.ok);
@@ -41,6 +49,7 @@ export default function App() {
         setIdentity(loaded);
         setDraftName(loaded.displayName);
         setProviders(connected);
+        setPartitions(loadedPartitions);
         setNotice(null);
       } catch (error) {
         if (cancelled) return;
@@ -77,6 +86,7 @@ export default function App() {
     try {
       await disconnectProvider(providerId);
       setProviders((prev) => prev.filter((p) => p.id !== providerId));
+      setPartitions((prev) => prev.filter((pt) => pt.providerId !== providerId));
     } catch (error) {
       setNotice(extractErrorMessage(error, "Failed to disconnect provider."));
     }
@@ -84,7 +94,13 @@ export default function App() {
 
   return (
     <div className="flex h-full min-h-0 bg-canvas text-ink">
-      <Sidebar onOpenConnect={() => setConnectOpen(true)} providers={providers} />
+      <Sidebar
+        onOpenConnect={() => setConnectOpen(true)}
+        onOpenNewPartition={() => setWizardOpen(true)}
+        onSelectPartition={(part) => setEditingPartition(part)}
+        partitions={partitions}
+        providers={providers}
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         <Toolbar backendConnected={backendConnected} backendStatus={backendStatus} />
         <main className="min-h-0 flex-1 overflow-auto px-8 py-7">
@@ -95,13 +111,23 @@ export default function App() {
                 {identity?.displayName ?? "Loading…"}
               </h1>
             </div>
-            <button
-              className="border border-accent bg-accent px-4 py-2 text-sm text-white hover:opacity-90"
-              onClick={() => setConnectOpen(true)}
-              type="button"
-            >
-              Connect Cloud Storage
-            </button>
+            <div className="flex gap-2">
+              <button
+                className="border border-line bg-panel px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
+                disabled={providers.length === 0}
+                onClick={() => setWizardOpen(true)}
+                type="button"
+              >
+                New Partition
+              </button>
+              <button
+                className="border border-accent bg-accent px-4 py-2 text-sm text-white hover:opacity-90"
+                onClick={() => setConnectOpen(true)}
+                type="button"
+              >
+                Connect Cloud Storage
+              </button>
+            </div>
           </div>
           <p className="mt-3 max-w-xl text-sm leading-6 text-muted">
             ZeroDisk is a cloud-only desktop file explorer. This terminal identifier belongs to
@@ -186,6 +212,24 @@ export default function App() {
         onClose={() => setConnectOpen(false)}
         onConnected={(provider) => setProviders((prev) => [...prev, provider])}
         open={connectOpen}
+      />
+      <PartitionWizardDialog
+        onClose={() => setWizardOpen(false)}
+        onCreated={(part) => setPartitions((prev) => [...prev, part])}
+        open={wizardOpen}
+        providers={providers}
+      />
+      <PartitionDetailsDialog
+        onClose={() => setEditingPartition(null)}
+        onDeleted={(id) => {
+          setPartitions((prev) => prev.filter((p) => p.id !== id));
+          setEditingPartition(null);
+        }}
+        onUpdated={(updated) => {
+          setPartitions((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+          setEditingPartition(updated);
+        }}
+        partition={editingPartition}
       />
     </div>
   );

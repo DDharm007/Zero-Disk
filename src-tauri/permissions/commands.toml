@@ -35,6 +35,17 @@ commands.allow = [
 ]
 
 [[permission]]
+identifier = "allow-partition-management"
+description = "Allows creating and managing logical virtual partitions and quotas."
+commands.allow = [
+  "list_partitions",
+  "create_partition",
+  "update_partition",
+  "delete_partition",
+  "refresh_partition_usage"
+]
+
+[[permission]]
 identifier = "allow-vfs-operations"
 description = "Allows virtual filesystem operations through the centralized backend."
 commands.allow = [

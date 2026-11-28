@@ -4,6 +4,7 @@ mod database;
 mod errors;
 mod filesystem;
 mod identity;
+mod partitions;
 mod providers;
 mod security;
 mod state;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 use auth::AuthManager;
 use database::{DB_FILENAME, Database};
 use filesystem::service::FilesystemService;
+use partitions::PartitionManager;
 use security::keyring_store::OsKeyringStore;
 use state::AppState;
 use tauri::Manager;
@@ -42,12 +44,14 @@ pub fn run() {
             if let Err(err) = auth.restore_connected_providers() {
                 tracing::warn!(error = %err, "failed to restore one or more cloud providers");
             }
+            let partitions = Arc::new(PartitionManager::new(db.clone(), fs.clone()));
             tracing::info!(terminal_id = %loaded.terminal_id, "installation identity ready");
             app.manage(AppState {
                 data_dir,
                 db,
                 fs,
                 auth,
+                partitions,
                 identity: std::sync::Mutex::new(loaded),
             });
             Ok(())
@@ -63,6 +67,11 @@ pub fn run() {
             commands::connect_webdav,
             commands::start_oauth_provider,
             commands::disconnect_provider,
+            commands::list_partitions,
+            commands::create_partition,
+            commands::update_partition,
+            commands::delete_partition,
+            commands::refresh_partition_usage,
             commands::vfs_get_capabilities,
             commands::vfs_get_quota,
             commands::vfs_list_dir,

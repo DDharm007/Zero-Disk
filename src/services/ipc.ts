@@ -8,6 +8,11 @@ import type {
   StorageQuota,
 } from "../types/filesystem";
 import type { IpcPing, TerminalIdentity } from "../types/identity";
+import type {
+  CreatePartitionRequest,
+  PartitionView,
+  UpdatePartitionRequest,
+} from "../types/partitions";
 import type { ProviderCatalogEntry, ProviderRecord } from "../types/providers";
 import type { AppSettings, SortDirection, SortField } from "../types/settings";
 
@@ -90,6 +95,26 @@ export function startOAuthProvider(params: {
 
 export function disconnectProvider(providerId: string): Promise<void> {
   return invoke<void>("disconnect_provider", { providerId });
+}
+
+export function listPartitions(): Promise<PartitionView[]> {
+  return invoke<PartitionView[]>("list_partitions");
+}
+
+export function createPartition(request: CreatePartitionRequest): Promise<PartitionView> {
+  return invoke<PartitionView>("create_partition", { request });
+}
+
+export function updatePartition(request: UpdatePartitionRequest): Promise<PartitionView> {
+  return invoke<PartitionView>("update_partition", { request });
+}
+
+export function deletePartition(partitionId: string): Promise<void> {
+  return invoke<void>("delete_partition", { partitionId });
+}
+
+export function refreshPartitionUsage(partitionId: string): Promise<PartitionView> {
+  return invoke<PartitionView>("refresh_partition_usage", { partitionId });
 }
 
 export function vfsGetCapabilities(providerId: string): Promise<ProviderCapabilities> {
