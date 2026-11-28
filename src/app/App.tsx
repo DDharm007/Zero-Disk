@@ -19,12 +19,14 @@ import { FavoritesView, RecentView } from "../features/favorites/FavoritesAndRec
 import { PartitionDetailsDialog } from "../features/partitions/PartitionDetailsDialog";
 import { PartitionWizardDialog } from "../features/partitions/PartitionWizardDialog";
 import { ProviderDialog } from "../features/providers/ProviderDialog";
+import { applyThemePreference, SettingsView } from "../features/settings/SettingsView";
 import { TransferCentre } from "../features/transfers/TransferCentre";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import {
   addFavorite,
   cancelTransfer,
   clearCompletedTransfers,
+  confirmAppExit,
   disconnectProvider,
   enqueueCrossProviderTransfer,
   extractErrorMessage,
@@ -63,6 +65,7 @@ import type { CloudFile } from "../types/filesystem";
 import type { TerminalIdentity } from "../types/identity";
 import type { PartitionView } from "../types/partitions";
 import type { ProviderRecord } from "../types/providers";
+import type { AppSettings } from "../types/settings";
 import type { TransferJobRecord, TransferProgressEvent } from "../types/transfers";
 
 export default function App() {
@@ -118,6 +121,20 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const [previewItem, setPreviewItem] = useState<CloudFile | null>(null);
   const [promptMode, setPromptMode] = useState<PromptDialogMode>(null);
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [closeConfirmCount, setCloseConfirmCount] = useState<number | null>(null);
+  const closeDialogRef = useRef<HTMLDialogElement>(null);
+  const forceRefreshRef = useRef(false);
+
+  useEffect(() => {
+    const dialog = closeDialogRef.current;
+    if (!dialog) return;
+    if (closeConfirmCount !== null && !dialog.open) {
+      dialog.showModal();
+    } else if (closeConfirmCount === null && dialog.open) {
+      dialog.close();
+    }
+  }, [closeConfirmCount]);
 
   const [conflictPrompt, setConflictPrompt] = useState<{
     fileName: string;
@@ -160,13 +177,8 @@ export default function App() {
         setTransfers(loadedTransfers);
         setFavorites(loadedFavs);
         setRecentItems(loadedRecent);
-        const meta = document.querySelector('meta[name="color-scheme"]');
-        if (meta) {
-          meta.setAttribute(
-            "content",
-            settings.theme === "light" || settings.theme === "dark" ? settings.theme : "light dark",
-          );
-        }
+        setAppSettings(settings);
+        applyThemePreference(settings.theme);
       } catch (error) {
         if (cancelled) return;
         setBackendConnected(false);
@@ -177,6 +189,7 @@ export default function App() {
     void loadBoot();
     let unlistenProgress: (() => void) | undefined;
     let unlistenState: (() => void) | undefined;
+    let unlistenClose: (() => void) | undefined;
 
     void listen<TransferProgressEvent>("transfer://progress", (event) => {
       applyTransferProgress(event.payload);
@@ -192,11 +205,17 @@ export default function App() {
     }).then((fn) => {
       unlistenState = fn;
     });
+    void listen<number>("app://close-requested", (event) => {
+      setCloseConfirmCount(event.payload);
+    }).then((fn) => {
+      unlistenClose = fn;
+    });
 
     return () => {
       cancelled = true;
       unlistenProgress?.();
       unlistenState?.();
+      unlistenClose?.();
     };
   }, [applyTransferProgress, applyTransferState, setTransfers, triggerRefresh]);
 
@@ -258,7 +277,9 @@ export default function App() {
                   limit: 100,
                   sortBy: activeTab.sortBy,
                   sortDirection: activeTab.sortDirection,
+                  forceRefresh: forceRefreshRef.current,
                 });
+        forceRefreshRef.current = false;
         setItems((prev) => (append ? [...prev, ...page.items] : page.items));
         setNextCursor(page.nextCursor);
       } catch (err) {
@@ -717,7 +738,10 @@ export default function App() {
             activeTab.providerId &&
             void executePaste(activeTab.providerId, activeTab.folderId, activeTab.partitionId)
           }
-          onRefresh={triggerRefresh}
+          onRefresh={() => {
+            forceRefreshRef.current = true;
+            triggerRefresh();
+          }}
           onRename={() => {
             if (selectedItems.length === 1) {
               setPromptMode({
@@ -967,6 +991,11 @@ export default function App() {
                 {savedNotice ? <p className="mt-3 text-sm text-success">{savedNotice}</p> : null}
                 {notice ? <p className="mt-3 text-sm text-danger">{notice}</p> : null}
               </div>
+            ) : activeTab.section === "settings" ? (
+              <SettingsView
+                initialSettings={appSettings}
+                onSettingsSaved={(saved) => setAppSettings(saved)}
+              />
             ) : (
               <div className="flex flex-1 items-center justify-center text-sm text-muted">
                 Select a connected storage provider or partition from the sidebar.
@@ -1144,6 +1173,40 @@ export default function App() {
         }}
         partition={editingPartition}
       />
+
+      <dialog
+        ref={closeDialogRef}
+        aria-labelledby="close-confirm-title"
+        className="m-auto w-full max-w-md border border-line bg-panel p-5 text-ink"
+        onClose={() => {
+          if (closeDialogRef.current) closeDialogRef.current.returnValue = "";
+          setCloseConfirmCount(null);
+        }}
+      >
+        <h2 id="close-confirm-title" className="text-base font-medium">
+          Active Cloud Transfers
+        </h2>
+        <p className="mt-2 text-xs leading-5 text-muted">
+          {closeConfirmCount ?? 0} cloud transfer{(closeConfirmCount ?? 0) === 1 ? "" : "s"}{" "}
+          still running in the background. Exiting now will interrupt active transfers.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            className="border border-line px-3 py-1.5 text-xs hover:border-accent"
+            onClick={() => closeDialogRef.current?.close("cancel")}
+            type="button"
+          >
+            Keep Running
+          </button>
+          <button
+            className="border border-danger bg-danger px-3 py-1.5 text-xs text-white hover:opacity-90"
+            onClick={() => void confirmAppExit()}
+            type="button"
+          >
+            Exit Anyway
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }
