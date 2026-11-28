@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Breadcrumbs } from "../components/breadcrumbs/Breadcrumbs";
 import { ContextMenu, type ContextMenuState } from "../components/context-menu/ContextMenu";
 import {
@@ -18,9 +19,12 @@ import { FavoritesView, RecentView } from "../features/favorites/FavoritesAndRec
 import { PartitionDetailsDialog } from "../features/partitions/PartitionDetailsDialog";
 import { PartitionWizardDialog } from "../features/partitions/PartitionWizardDialog";
 import { ProviderDialog } from "../features/providers/ProviderDialog";
+import { TransferCentre } from "../features/transfers/TransferCentre";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import {
   addFavorite,
+  cancelTransfer,
+  clearCompletedTransfers,
   disconnectProvider,
   enqueueCrossProviderTransfer,
   extractErrorMessage,
@@ -31,11 +35,14 @@ import {
   listPartitions,
   listRecentItems,
   listTransfers,
+  pauseTransfer,
   pickAndDownloadFile,
   pickAndUploadFiles,
   pingBackend,
   recordRecentItem,
   removeFavorite,
+  resumeTransfer,
+  retryTransfer,
   setDisplayName,
   vfsCopySameProvider,
   vfsCreateDir,
@@ -50,12 +57,13 @@ import {
   vfsSearch,
 } from "../services/ipc";
 import { useExplorerStore } from "../stores/explorerStore";
+import { useTransferStore } from "../stores/transferStore";
 import type { FavoriteRecord, RecentItemRecord, SkippedSearchProvider } from "../types/favorites";
 import type { CloudFile } from "../types/filesystem";
 import type { TerminalIdentity } from "../types/identity";
 import type { PartitionView } from "../types/partitions";
 import type { ProviderRecord } from "../types/providers";
-import type { TransferJobRecord } from "../types/transfers";
+import type { TransferJobRecord, TransferProgressEvent } from "../types/transfers";
 
 export default function App() {
   const tabs = useExplorerStore((s) => s.tabs);
@@ -83,7 +91,11 @@ export default function App() {
   const [identity, setIdentity] = useState<TerminalIdentity | null>(null);
   const [providers, setProviders] = useState<ProviderRecord[]>([]);
   const [partitions, setPartitions] = useState<PartitionView[]>([]);
-  const [transfers, setTransfers] = useState<TransferJobRecord[]>([]);
+  const transfers = useTransferStore((s) => s.jobs);
+  const transferSpeeds = useTransferStore((s) => s.speeds);
+  const setTransfers = useTransferStore((s) => s.setJobs);
+  const applyTransferProgress = useTransferStore((s) => s.applyProgress);
+  const applyTransferState = useTransferStore((s) => s.applyState);
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([]);
   const [recentItems, setRecentItems] = useState<RecentItemRecord[]>([]);
   const [skippedSearchProviders, setSkippedSearchProviders] = useState<SkippedSearchProvider[]>([]);
@@ -163,10 +175,30 @@ export default function App() {
       }
     }
     void loadBoot();
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenState: (() => void) | undefined;
+
+    void listen<TransferProgressEvent>("transfer://progress", (event) => {
+      applyTransferProgress(event.payload);
+    }).then((fn) => {
+      unlistenProgress = fn;
+    });
+    void listen<TransferJobRecord>("transfer://state", (event) => {
+      applyTransferState(event.payload);
+      if (event.payload.status === "Completed") {
+        triggerRefresh();
+        void listPartitions().then(setPartitions).catch(() => {});
+      }
+    }).then((fn) => {
+      unlistenState = fn;
+    });
+
     return () => {
       cancelled = true;
+      unlistenProgress?.();
+      unlistenState?.();
     };
-  }, []);
+  }, [applyTransferProgress, applyTransferState, setTransfers, triggerRefresh]);
 
   const loadExplorerItems = useCallback(
     async (cursor?: string | null, append = false) => {
@@ -804,6 +836,31 @@ export default function App() {
                 }
                 providerLabels={providerLabels}
                 recent={recentItems}
+              />
+            ) : activeTab.section === "transfers" ? (
+              <TransferCentre
+                jobs={transfers}
+                onCancel={(id) => void cancelTransfer(id)}
+                onClearCompleted={() =>
+                  void clearCompletedTransfers().then(() => listTransfers().then(setTransfers))
+                }
+                onPause={(id) =>
+                  void pauseTransfer(id).catch((err) =>
+                    setNotice(extractErrorMessage(err, "Pause unsupported.")),
+                  )
+                }
+                onResume={(id) =>
+                  void resumeTransfer(id).catch((err) =>
+                    setNotice(extractErrorMessage(err, "Resume failed.")),
+                  )
+                }
+                onRetry={(id) =>
+                  void retryTransfer(id)
+                    .then(() => listTransfers().then(setTransfers))
+                    .catch((err) => setNotice(extractErrorMessage(err, "Retry failed.")))
+                }
+                providerLabels={providerLabels}
+                speeds={transferSpeeds}
               />
             ) : activeTab.section === "home" ? (
               <div className="min-h-0 flex-1 overflow-auto px-8 py-7">
