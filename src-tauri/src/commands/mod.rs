@@ -1,8 +1,9 @@
 use serde::Serialize;
 use tauri::State;
 
+use crate::database::repositories::AppSettings;
 use crate::errors::AppError;
-use crate::identity::{self, TerminalIdentity};
+use crate::identity::TerminalIdentity;
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -31,10 +32,23 @@ pub fn set_display_name(
     state: State<AppState>,
     display_name: String,
 ) -> Result<TerminalIdentity, AppError> {
-    let display_name =
-        identity::validate_display_name(&display_name).map_err(AppError::Invalid)?;
+    let updated = state
+        .db
+        .update_terminal_display_name(&state.data_dir, &display_name)?;
     let mut identity = state.identity.lock().map_err(|_| AppError::Lock)?;
-    identity.display_name = display_name;
-    identity::save(&state.data_dir, &identity)?;
-    Ok(identity.clone())
+    *identity = updated.clone();
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<AppState>) -> Result<AppSettings, AppError> {
+    state.db.get_settings()
+}
+
+#[tauri::command]
+pub fn update_settings(
+    state: State<AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, AppError> {
+    state.db.save_settings(&settings)
 }

@@ -12,3 +12,13 @@ commands.allow = ["get_identity"]
 identifier = "allow-set-display-name"
 description = "Allows updating the installation display name."
 commands.allow = ["set_display_name"]
+
+[[permission]]
+identifier = "allow-get-settings"
+description = "Allows reading non-secret application settings."
+commands.allow = ["get_settings"]
+
+[[permission]]
+identifier = "allow-update-settings"
+description = "Allows updating non-secret application settings."
+commands.allow = ["update_settings"]

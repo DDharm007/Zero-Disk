@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { IpcPing, TerminalIdentity } from "../types/identity";
+import type { AppSettings } from "../types/settings";
 
 export type StructuredIpcError = {
   code?: string;
@@ -32,4 +33,12 @@ export function getIdentity(): Promise<TerminalIdentity> {
 
 export function setDisplayName(displayName: string): Promise<TerminalIdentity> {
   return invoke<TerminalIdentity>("set_display_name", { displayName });
+}
+
+export function getSettings(): Promise<AppSettings> {
+  return invoke<AppSettings>("get_settings");
+}
+
+export function updateSettings(settings: AppSettings): Promise<AppSettings> {
+  return invoke<AppSettings>("update_settings", { settings });
 }

@@ -4,6 +4,64 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(target_os = "windows")]
+const APP_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+        type="win32"
+        name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0"
+        processorArchitecture="*"
+        publicKeyToken="6595b64144ccf1df"
+        language="*"
+      />
+    </dependentAssembly>
+  </dependency>
+  <asmv3:application>
+    <asmv3:windowsSettings xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+      <longPathAware>true</longPathAware>
+    </asmv3:windowsSettings>
+  </asmv3:application>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>
+"#;
+
+#[cfg(target_os = "windows")]
+const DEFAULT_MANIFEST_RC: &str = r#"#pragma code_page(65001)
+LANGUAGE 0, 0
+1 24
+{
+  "<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>\n"
+  "<assembly xmlns=""urn:schemas-microsoft-com:asm.v1"" manifestVersion=""1.0"" xmlns:asmv3=""urn:schemas-microsoft-com:asm.v3"">\n"
+  "  <dependency>\n"
+  "    <dependentAssembly>\n"
+  "      <assemblyIdentity type=""win32"" name=""Microsoft.Windows.Common-Controls"" version=""6.0.0.0"" processorArchitecture=""*"" publicKeyToken=""6595b64144ccf1df"" language=""*""/>\n"
+  "    </dependentAssembly>\n"
+  "  </dependency>\n"
+  "  <asmv3:application>\n"
+  "    <asmv3:windowsSettings xmlns=""http://schemas.microsoft.com/SMI/2016/WindowsSettings"">\n"
+  "      <longPathAware>true</longPathAware>\n"
+  "    </asmv3:windowsSettings>\n"
+  "  </asmv3:application>\n"
+  "  <trustInfo xmlns=""urn:schemas-microsoft-com:asm.v2"">\n"
+  "    <security>\n"
+  "      <requestedPrivileges>\n"
+  "        <requestedExecutionLevel level=""asInvoker"" uiAccess=""false""/>\n"
+  "      </requestedPrivileges>\n"
+  "    </security>\n"
+  "  </trustInfo>\n"
+  "</assembly>\n"
+}
+"#;
+
+#[cfg(target_os = "windows")]
 const WINDRES_SHIM_C: &str = r#"
 #ifndef UNICODE
 #define UNICODE
@@ -140,9 +198,10 @@ int wmain(int argc, wchar_t **argv) {
 
 #[cfg(target_os = "windows")]
 fn find_real_windres(shim_dir: &Path) -> Option<PathBuf> {
+    let legacy_dir = env::temp_dir().join("zerodisk-windres-shim");
     let path_var = env::var_os("PATH")?;
     for dir in env::split_paths(&path_var) {
-        if dir == shim_dir {
+        if dir == shim_dir || dir == legacy_dir {
             continue;
         }
         let candidate = dir.join("windres.exe");
@@ -154,14 +213,13 @@ fn find_real_windres(shim_dir: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "windows")]
-fn ensure_windres_space_shim() {
+fn configure_gnu_windows() {
     let is_gnu = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
-    let out_dir = env::var("OUT_DIR").unwrap_or_default();
-    if !is_gnu || !out_dir.chars().any(char::is_whitespace) {
+    if !is_gnu {
         return;
     }
 
-    let shim_dir = env::temp_dir().join("zerodisk-windres-shim");
+    let shim_dir = env::temp_dir().join("zerodisk-gnu-shim");
     let Some(real_windres) = find_real_windres(&shim_dir) else {
         return;
     };
@@ -170,10 +228,31 @@ fn ensure_windres_space_shim() {
         return;
     }
 
-    let shim_exe = shim_dir.join("windres_v2.exe");
-    let shim_active = shim_dir.join("windres.exe");
+    let manifest_rc = shim_dir.join("default-manifest.rc");
+    let manifest_obj = shim_dir.join("default-manifest.o");
+    if !manifest_obj.is_file() {
+        if fs::write(&manifest_rc, DEFAULT_MANIFEST_RC).is_ok() {
+            let _ = Command::new(&real_windres)
+                .args(["--input"])
+                .arg(&manifest_rc)
+                .args(["--output"])
+                .arg(&manifest_obj)
+                .args(["--output-format=coff", "-c", "65001"])
+                .status();
+        }
+    }
+    if manifest_obj.is_file() {
+        println!("cargo:rustc-link-arg=-B{}", shim_dir.display());
+    }
+
+    let out_dir = env::var("OUT_DIR").unwrap_or_default();
+    if !out_dir.chars().any(char::is_whitespace) {
+        return;
+    }
+
+    let shim_exe = shim_dir.join("windres.exe");
     if !shim_exe.is_file() {
-        let shim_src = shim_dir.join("windres_shim_v2.c");
+        let shim_src = shim_dir.join("windres_shim.c");
         if fs::write(&shim_src, WINDRES_SHIM_C).is_err() {
             return;
         }
@@ -190,7 +269,6 @@ fn ensure_windres_space_shim() {
             return;
         }
     }
-    let _ = fs::copy(&shim_exe, &shim_active);
 
     // SAFETY: build scripts run single-threaded before invoking tauri_build.
     unsafe {
@@ -207,7 +285,18 @@ fn ensure_windres_space_shim() {
 
 fn main() {
     #[cfg(target_os = "windows")]
-    ensure_windres_space_shim();
+    configure_gnu_windows();
 
-    tauri_build::build()
+    #[cfg(target_os = "windows")]
+    {
+        let attrs = tauri_build::Attributes::new().windows_attributes(
+            tauri_build::WindowsAttributes::new().app_manifest(APP_MANIFEST),
+        );
+        tauri_build::try_build(attrs).expect("failed to run tauri-build");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        tauri_build::build();
+    }
 }
