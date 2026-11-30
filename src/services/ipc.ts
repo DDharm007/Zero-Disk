@@ -115,12 +115,22 @@ export function connectDropboxToken(params: {
 
 export type CloudPortalKind = "google_drive" | "onedrive" | "dropbox" | "terabox";
 
+export type PortalLoginStatus = {
+  verified: boolean;
+  currentUrl: string | null;
+  error: string | null;
+};
+
 export function openCloudPortal(portal: CloudPortalKind): Promise<void> {
   return invoke<void>("open_cloud_portal", { portal });
 }
 
 export function beginPortalLogin(portal: CloudPortalKind): Promise<void> {
   return invoke<void>("begin_portal_login", { portal });
+}
+
+export function checkPortalLoginStatus(portal: CloudPortalKind): Promise<PortalLoginStatus> {
+  return invoke<PortalLoginStatus>("check_portal_login_status", { portal });
 }
 
 export function connectCloudPortal(portal: CloudPortalKind): Promise<ProviderRecord> {

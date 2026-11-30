@@ -14,7 +14,6 @@ import {
 import { PromptDialog, type PromptDialogMode } from "../components/dialogs/PromptDialog";
 import { FileExplorer } from "../components/file-explorer/FileExplorer";
 import { PropertiesPanel } from "../components/file-explorer/PropertiesPanel";
-import { StatusBar } from "../components/layout/StatusBar";
 import { TitleBar } from "../components/layout/TitleBar";
 import { PreviewDialog } from "../components/preview/PreviewDialog";
 import { Sidebar } from "../components/sidebar/Sidebar";
@@ -44,6 +43,7 @@ import {
   addFavorite,
   beginPortalLogin,
   cancelTransfer,
+  checkPortalLoginStatus,
   clearCompletedTransfers,
   confirmAppExit,
   connectCloudPortal,
@@ -169,6 +169,7 @@ export default function App() {
   const closeDialogRef = useRef<HTMLDialogElement>(null);
   const portalHostRef = useRef<HTMLDivElement>(null);
   const forceRefreshRef = useRef(false);
+  const completingPortalRef = useRef<string | null>(null);
   const dropTargetRef = useRef<{
     canWriteHere: boolean;
     providerId: string | null;
@@ -193,6 +194,36 @@ export default function App() {
   const conflictResolverRef = useRef<
     ((res: { choice: ConflictChoice; applyToAll: boolean }) => void) | null
   >(null);
+
+  const completeVerifiedPortalLogin = useCallback(
+    async (portal: CloudPortalKind) => {
+      if (completingPortalRef.current === portal) return;
+      completingPortalRef.current = portal;
+      try {
+        await hideEmbeddedPortals().catch(() => {});
+        const record = await connectCloudPortal(portal);
+        setPortalAuthError(null);
+        setNotice(null);
+        setProviders((prev) =>
+          prev.some((p) => p.id === record.id)
+            ? prev.map((p) => (p.id === record.id ? record : p))
+            : [...prev, record],
+        );
+        openSection({
+          section: "provider",
+          title: record.displayName,
+          providerId: record.id,
+          folderId: "root",
+          breadcrumbs: [{ id: "root", label: record.displayName }],
+        });
+      } catch (err) {
+        setPortalAuthError(extractErrorMessage(err, "Cloud login verification failed."));
+      } finally {
+        completingPortalRef.current = null;
+      }
+    },
+    [openSection],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -279,28 +310,7 @@ export default function App() {
       unlistenNavigate = fn;
     });
     void listen<{ portal: CloudPortalKind; url: string }>("portal-auth-verified", (event) => {
-      void (async () => {
-        try {
-          await hideEmbeddedPortals().catch(() => {});
-          const record = await connectCloudPortal(event.payload.portal);
-          setPortalAuthError(null);
-          setNotice(null);
-          setProviders((prev) =>
-            prev.some((p) => p.id === record.id)
-              ? prev.map((p) => (p.id === record.id ? record : p))
-              : [...prev, record],
-          );
-          openSection({
-            section: "provider",
-            title: record.displayName,
-            providerId: record.id,
-            folderId: "root",
-            breadcrumbs: [{ id: "root", label: record.displayName }],
-          });
-        } catch (err) {
-          setPortalAuthError(extractErrorMessage(err, "Cloud login verification failed."));
-        }
-      })();
+      void completeVerifiedPortalLogin(event.payload.portal);
     }).then((fn) => {
       unlistenPortalVerified = fn;
     });
@@ -568,6 +578,32 @@ export default function App() {
       window.removeEventListener("resize", syncBounds);
     };
   }, [activeTab.section, activeTab.folderId, anyModalOpen]);
+
+  useEffect(() => {
+    if (activeTab.section !== "portal_login" || anyModalOpen) return;
+    const portal = activeTab.folderId as CloudPortalKind;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await checkPortalLoginStatus(portal);
+        if (cancelled) return;
+        if (res.verified) {
+          await completeVerifiedPortalLogin(portal);
+        } else if (res.error) {
+          setPortalAuthError(res.error);
+        }
+      } catch {
+        // Ignore transient poll errors while sign-in page navigates
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeTab.section, activeTab.folderId, anyModalOpen, completeVerifiedPortalLogin]);
 
   function portalTitleForKind(portal: CloudPortalKind): string {
     switch (portal) {
@@ -1253,6 +1289,20 @@ export default function App() {
           </div>
         ) : null}
 
+        {notice ? (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-4 py-1.5 text-xs text-danger">
+            <span className="truncate">{notice}</span>
+            <button
+              aria-label="Dismiss notification"
+              className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:text-ink"
+              onClick={() => setNotice(null)}
+              type="button"
+            >
+              <i aria-hidden="true" className="fa-solid fa-xmark" />
+            </button>
+          </div>
+        ) : null}
+
         <div className="flex min-h-0 flex-1">
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {isGlobalSearchActive ||
@@ -1351,51 +1401,22 @@ export default function App() {
                 providers={providers}
               />
             ) : activeTab.section === "home" ? (
-              <div className="min-h-0 flex-1 overflow-auto px-10 py-9">
-                <div className="mx-auto max-w-4xl">
-                  <div className="flex flex-wrap items-center justify-between gap-6 rounded-2xl border border-line/80 bg-panel p-6">
-                    <div className="flex items-center gap-5">
-                      <img
-                        alt="ZeroDisk"
-                        className="h-16 w-16 shrink-0 object-contain"
-                        draggable={false}
-                        src="/zerodisk-logo.png"
-                      />
-                      <div>
-                        <h1 className="text-2xl font-semibold tracking-tight text-ink">
-                          ZeroDisk
-                        </h1>
-                        <p className="mt-1 text-sm text-muted">
-                          Unified cloud desktop explorer with zero local storage overhead.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        className="rounded-lg border border-line bg-panel-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-accent/70 disabled:opacity-45"
-                        disabled={providers.length === 0}
-                        onClick={() => setWizardOpen(true)}
-                        type="button"
-                      >
-                        New Partition
-                      </button>
-                      <button
-                        className="rounded-lg border border-accent bg-accent px-4 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90"
-                        onClick={() => setConnectOpen(true)}
-                        type="button"
-                      >
-                        Connect Cloud Storage
-                      </button>
-                    </div>
-                  </div>
-
+              <div className="min-h-0 flex-1 overflow-auto px-8 py-7">
+                <div className="mx-auto max-w-5xl">
                   {providers.length > 0 ? (
-                    <section className="mt-7">
+                    <section>
                       <div className="flex items-center justify-between">
                         <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
                           Cloud Drives ({providers.length})
                         </h2>
-                        <span className="text-xs text-muted">Devices &amp; connected clouds</span>
+                        <button
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-panel px-3 py-1.5 text-xs text-ink transition-colors hover:border-accent"
+                          onClick={() => setConnectOpen(true)}
+                          type="button"
+                        >
+                          <i aria-hidden="true" className="fa-solid fa-plus text-[10px] text-accent" />
+                          <span>Connect Cloud</span>
+                        </button>
                       </div>
                       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {(() => {
@@ -1495,7 +1516,29 @@ export default function App() {
                         })()}
                       </div>
                     </section>
-                  ) : null}
+                  ) : (
+                    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
+                      <img
+                        alt="ZeroDisk"
+                        className="h-14 w-14 object-contain opacity-90"
+                        draggable={false}
+                        src="/zerodisk-logo.png"
+                      />
+                      <div>
+                        <p className="text-sm font-medium text-ink">No cloud drives connected</p>
+                        <p className="mt-1 text-xs text-muted">
+                          Sign in to a cloud account to mount it as a ZeroDisk drive.
+                        </p>
+                      </div>
+                      <button
+                        className="rounded-lg bg-accent px-4 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                        onClick={() => setConnectOpen(true)}
+                        type="button"
+                      >
+                        Connect Cloud Storage
+                      </button>
+                    </div>
+                  )}
 
                   {partitions.length > 0 ? (
                     <section className="mt-7">
@@ -1543,9 +1586,9 @@ export default function App() {
                                   <div className="truncate pr-6 text-sm font-medium text-ink">
                                     {part.name}
                                   </div>
-                                  <div className="mt-1.5 h-3 w-full overflow-hidden rounded-xs border border-line bg-panel-2">
+                                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-panel-2">
                                     <div
-                                      className={`h-full transition-all ${pct >= 90 ? "bg-danger" : "bg-accent"}`}
+                                      className={`h-full rounded-full transition-all ${pct >= 90 ? "bg-danger" : "bg-accent"}`}
                                       style={{ width: `${pct}%` }}
                                     />
                                   </div>
@@ -1570,62 +1613,6 @@ export default function App() {
                       </div>
                     </section>
                   ) : null}
-
-                  <section className="mt-7">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                        Open Cloud Directly
-                      </h2>
-                      <span className="text-xs text-muted">No API keys required</span>
-                    </div>
-                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                      {(
-                        [
-                          {
-                            id: "google_drive",
-                            label: "Google Drive",
-                            desc: "Sign in directly",
-                            icon: "fa-brands fa-google-drive",
-                          },
-                          {
-                            id: "onedrive",
-                            label: "OneDrive",
-                            desc: "Sign in directly",
-                            icon: "fa-solid fa-cloud",
-                          },
-                          {
-                            id: "dropbox",
-                            label: "Dropbox",
-                            desc: "Sign in directly",
-                            icon: "fa-brands fa-dropbox",
-                          },
-                          {
-                            id: "terabox",
-                            label: "TeraBox",
-                            desc: "Sign in directly",
-                            icon: "fa-solid fa-box-archive",
-                          },
-                        ] as const
-                      ).map((portal) => (
-                        <button
-                          key={portal.id}
-                          className="group flex items-center gap-3.5 rounded-2xl border border-line/80 bg-panel p-4 text-left transition-all hover:border-accent/60"
-                          onClick={() => void handleConnectPortal(portal.id)}
-                          type="button"
-                        >
-                          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-base text-accent transition-transform group-hover:scale-105">
-                            <i aria-hidden="true" className={portal.icon} />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium text-ink">{portal.label}</div>
-                            <div className="text-[11px] text-muted">{portal.desc}</div>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-
-                  {notice ? <p className="mt-4 text-sm text-danger">{notice}</p> : null}
                 </div>
               </div>
             ) : activeTab.section === "portal_login" ? (
@@ -1650,6 +1637,32 @@ export default function App() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      className="rounded-lg bg-accent px-3 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                      onClick={() => {
+                        const portal = activeTab.folderId as CloudPortalKind;
+                        void checkPortalLoginStatus(portal)
+                          .then((res) => {
+                            if (res.verified) {
+                              void completeVerifiedPortalLogin(portal);
+                            } else if (res.error) {
+                              setPortalAuthError(res.error);
+                            } else {
+                              setPortalAuthError(
+                                "Sign-in not completed yet — finish logging into your account below first.",
+                              );
+                            }
+                          })
+                          .catch((err) =>
+                            setPortalAuthError(
+                              extractErrorMessage(err, "Could not verify sign-in status."),
+                            ),
+                          );
+                      }}
+                      type="button"
+                    >
+                      Verify &amp; Connect
+                    </button>
                     <button
                       className="rounded-lg border border-line/80 bg-panel-2 px-3 py-1 text-xs text-ink transition-colors hover:border-accent"
                       onClick={() => void handleConnectPortal(activeTab.folderId as CloudPortalKind)}
@@ -1714,23 +1727,6 @@ export default function App() {
             />
           ) : null}
         </div>
-
-        <StatusBar
-          itemSummary={
-            isExplorerSection || activeTab.section === "trash" || isGlobalSearchActive
-              ? `${items.length} item${items.length === 1 ? "" : "s"}${
-                  selectedItems.length > 0 ? ` · ${selectedItems.length} selected` : ""
-                }`
-              : activeTab.title
-          }
-          storageSummary={
-            notice
-              ? notice
-              : providers.length === 0
-                ? "Cloud storage is not connected"
-                : `${providers.length} cloud provider${providers.length === 1 ? "" : "s"} connected`
-          }
-        />
         </div>
       </div>
 

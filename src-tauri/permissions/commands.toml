@@ -33,6 +33,7 @@ commands.allow = [
   "start_oauth_provider",
   "connect_dropbox_token",
   "begin_portal_login",
+  "check_portal_login_status",
   "open_cloud_portal",
   "connect_cloud_portal",
   "show_embedded_portal",

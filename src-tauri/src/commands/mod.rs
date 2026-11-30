@@ -210,11 +210,16 @@ pub fn is_portal_authenticated_url(portal: &str, url: &url::Url) -> bool {
         "dropbox" => {
             (host == "www.dropbox.com" || host == "dropbox.com")
                 && (path.starts_with("/home")
+                    || path == "/h"
+                    || path.starts_with("/h/")
                     || path.starts_with("/work")
                     || path.starts_with("/personal")
                     || path.starts_with("/files")
                     || path.starts_with("/photos")
-                    || path.starts_with("/deleted_files"))
+                    || path.starts_with("/deleted_files")
+                    || path.starts_with("/scl/")
+                    || path.starts_with("/team")
+                    || path.starts_with("/account"))
         }
         "terabox" => {
             (host.ends_with("1024terabox.com")
@@ -227,21 +232,86 @@ pub fn is_portal_authenticated_url(portal: &str, url: &url::Url) -> bool {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalLoginStatus {
+    pub verified: bool,
+    pub current_url: Option<String>,
+    pub error: Option<String>,
+}
+
 #[tauri::command]
 pub async fn begin_portal_login(app: AppHandle, portal: String) -> Result<(), AppError> {
     let _guard = portal_mutex().lock().await;
-    let (label, _, _, _, _) = portal_spec(&portal)?;
+    let (label, _, _, login_url, _) = portal_spec(&portal)?;
     verified_portals()
         .lock()
         .expect("verified portals lock")
         .remove(&portal);
     if let Some(existing) = find_child_webview(&app, label) {
-        let _ = existing.close();
+        if let Ok(url) = url::Url::parse(login_url) {
+            let _ = existing.navigate(url);
+        }
     }
     if let Some(existing_win) = app.get_webview_window(label) {
         let _ = existing_win.close();
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn check_portal_login_status(
+    app: AppHandle,
+    portal: String,
+) -> Result<PortalLoginStatus, AppError> {
+    let (label, _, title, _, _) = portal_spec(&portal)?;
+    if verified_portals()
+        .lock()
+        .expect("verified portals lock")
+        .contains(&portal)
+    {
+        return Ok(PortalLoginStatus {
+            verified: true,
+            current_url: None,
+            error: None,
+        });
+    }
+
+    if let Some(existing) = find_child_webview(&app, label) {
+        if let Ok(url) = existing.url() {
+            if is_portal_authenticated_url(&portal, &url) {
+                verified_portals()
+                    .lock()
+                    .expect("verified portals lock")
+                    .insert(portal);
+                return Ok(PortalLoginStatus {
+                    verified: true,
+                    current_url: Some(url.to_string()),
+                    error: None,
+                });
+            }
+            if url.scheme() == "chrome-error" || url.as_str().starts_with("chrome-error://") {
+                return Ok(PortalLoginStatus {
+                    verified: false,
+                    current_url: Some(url.to_string()),
+                    error: Some(format!(
+                        "Could not reach {title}. Check your connection and try again."
+                    )),
+                });
+            }
+            return Ok(PortalLoginStatus {
+                verified: false,
+                current_url: Some(url.to_string()),
+                error: None,
+            });
+        }
+    }
+
+    Ok(PortalLoginStatus {
+        verified: false,
+        current_url: None,
+        error: None,
+    })
 }
 
 #[tauri::command]
@@ -369,15 +439,13 @@ pub async fn show_embedded_portal(
                         .lock()
                         .expect("verified portals lock")
                         .insert(portal.clone());
-                    if let Some(main_win) = app.get_webview_window("main") {
-                        let _ = main_win.emit(
-                            "portal-auth-verified",
-                            serde_json::json!({
-                                "portal": portal,
-                                "url": curr_url.as_str(),
-                            }),
-                        );
-                    }
+                    let _ = app.emit(
+                        "portal-auth-verified",
+                        serde_json::json!({
+                            "portal": portal,
+                            "url": curr_url.as_str(),
+                        }),
+                    );
                 }
             }
         }
@@ -399,36 +467,30 @@ pub async fn show_embedded_portal(
     let portal_title = title.to_string();
     let builder = tauri::webview::WebviewBuilder::new(label, WebviewUrl::External(url))
         .on_page_load(move |_wv, payload| {
-            if payload.event() != tauri::webview::PageLoadEvent::Finished {
-                return;
-            }
             let loaded = payload.url();
             if is_portal_authenticated_url(&portal_key, loaded) {
                 verified_portals()
                     .lock()
                     .expect("verified portals lock")
                     .insert(portal_key.clone());
-                if let Some(main_win) = app_handle.get_webview_window("main") {
-                    let _ = main_win.emit(
-                        "portal-auth-verified",
-                        serde_json::json!({
-                            "portal": portal_key,
-                            "url": loaded.as_str(),
-                        }),
-                    );
-                }
-            } else if loaded.scheme() == "chrome-error"
-                || loaded.as_str().starts_with("chrome-error://")
+                let _ = app_handle.emit(
+                    "portal-auth-verified",
+                    serde_json::json!({
+                        "portal": portal_key,
+                        "url": loaded.as_str(),
+                    }),
+                );
+            } else if payload.event() == tauri::webview::PageLoadEvent::Finished
+                && (loaded.scheme() == "chrome-error"
+                    || loaded.as_str().starts_with("chrome-error://"))
             {
-                if let Some(main_win) = app_handle.get_webview_window("main") {
-                    let _ = main_win.emit(
-                        "portal-auth-error",
-                        serde_json::json!({
-                            "portal": portal_key,
-                            "message": format!("Could not reach {portal_title}. Check your connection and try again."),
-                        }),
-                    );
-                }
+                let _ = app_handle.emit(
+                    "portal-auth-error",
+                    serde_json::json!({
+                        "portal": portal_key,
+                        "message": format!("Could not reach {portal_title}. Check your connection and try again."),
+                    }),
+                );
             }
         });
     match main_window.add_child(builder, pos, size) {
@@ -1163,10 +1225,16 @@ mod tests {
         assert!(!is_portal_authenticated_url("onedrive", &o_about));
         assert!(is_portal_authenticated_url("onedrive", &o_ok));
 
+        let d_root = url::Url::parse("https://www.dropbox.com/").unwrap();
         let d_login = url::Url::parse("https://www.dropbox.com/login").unwrap();
         let d_ok = url::Url::parse("https://www.dropbox.com/home").unwrap();
+        let d_ok_h = url::Url::parse("https://www.dropbox.com/h").unwrap();
+        let d_ok_scl = url::Url::parse("https://www.dropbox.com/scl/fi/abc").unwrap();
+        assert!(!is_portal_authenticated_url("dropbox", &d_root));
         assert!(!is_portal_authenticated_url("dropbox", &d_login));
         assert!(is_portal_authenticated_url("dropbox", &d_ok));
+        assert!(is_portal_authenticated_url("dropbox", &d_ok_h));
+        assert!(is_portal_authenticated_url("dropbox", &d_ok_scl));
 
         let t_login = url::Url::parse("https://www.1024terabox.com/web/login").unwrap();
         let t_ok = url::Url::parse("https://www.1024terabox.com/main").unwrap();
