@@ -279,7 +279,7 @@ export function OfficePdfStudio({
     <dialog
       ref={dialogRef}
       aria-labelledby="office-studio-title"
-      className="m-auto flex h-[88vh] w-[92vw] max-w-6xl flex-col border border-line bg-panel p-0 text-ink"
+      className="m-auto hidden open:flex h-[88vh] w-[92vw] max-w-6xl flex-col rounded-2xl border border-line/80 bg-panel p-0 text-ink shadow-2xl"
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = "";
         onClose();

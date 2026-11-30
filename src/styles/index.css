@@ -143,6 +143,10 @@ textarea {
   font-family: inherit;
 }
 
+dialog:not([open]) {
+  display: none !important;
+}
+
 dialog:modal {
   overscroll-behavior: contain;
 }

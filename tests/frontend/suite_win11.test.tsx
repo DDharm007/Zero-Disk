@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { FolderContextMenu } from "../../src/components/context-menu/FolderContextMenu";
+import { NotepadModal } from "../../src/features/apps/NotepadModal";
 import {
   applyPdfOperations,
   buildDocxBytes,
@@ -14,7 +15,7 @@ import {
   parsePptxBytes,
   parseSpreadsheetBytes,
 } from "../../src/features/apps/officeCodecs";
-import { detectStudioKind } from "../../src/features/apps/OfficePdfStudio";
+import { detectStudioKind, OfficePdfStudio } from "../../src/features/apps/OfficePdfStudio";
 import { driveLettersForProviders } from "../../src/features/apps/PowerShellView";
 import type { ProviderRecord } from "../../src/types/providers";
 
@@ -138,5 +139,41 @@ describe("Windows 11 Cloud Suite & Office/PDF Codecs", () => {
 
     await user.click(screen.getByRole("menuitem", { name: /Undo Delete/i, hidden: true }));
     expect(onUndoDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps closed OfficePdfStudio and NotepadModal dialogs hidden on initial render", () => {
+    const { container } = render(
+      <div>
+        <OfficePdfStudio
+          item={null}
+          kind={null}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          open={false}
+          parentId="root"
+          partitionId={null}
+          providerId={null}
+        />
+        <NotepadModal
+          item={null}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          open={false}
+          parentId="root"
+          partitionId={null}
+          providerId={null}
+        />
+      </div>,
+    );
+
+    const dialogs = container.querySelectorAll("dialog");
+    expect(dialogs).toHaveLength(2);
+    for (const dlg of dialogs) {
+      expect(dlg.open).toBe(false);
+      expect(dlg.className).toContain("hidden");
+      expect(dlg.className).toContain("open:flex");
+      const tokens = dlg.className.split(/\s+/);
+      expect(tokens).not.toContain("flex");
+    }
   });
 });
