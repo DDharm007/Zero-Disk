@@ -145,8 +145,7 @@ export function CommitCenterView({
             <h1 className="text-lg font-semibold text-ink">Agentic Cloud Commit Engine</h1>
             <p className="mt-1 text-xs text-muted">
               Tracks every folder create, file write, edit, rename, move, copy, and delete across
-              Dropbox, Google Drive, OneDrive, and WebDAV using Virtual-RAM buffering and durable
-              automatic retry.
+              Nextcloud and Koofr drives using Virtual-RAM buffering and durable automatic retry.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

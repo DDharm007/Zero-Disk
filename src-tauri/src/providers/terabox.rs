@@ -1,5 +1,6 @@
 use crate::providers::ProviderCatalogEntry;
 
+#[allow(dead_code)]
 pub fn terabox_catalog_entry() -> ProviderCatalogEntry {
     ProviderCatalogEntry {
         provider_type: "terabox".into(),

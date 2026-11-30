@@ -10,6 +10,7 @@ type SidebarProps = {
   activeTransfersCount: number;
   pendingCommitCount?: number;
   onOpenConnect: () => void;
+  onSelectProvider?: (provider: ProviderRecord) => void;
   onOpenNewPartition: () => void;
   onEditPartition: (partition: PartitionView) => void;
   onOpenNotepad?: () => void;
@@ -26,6 +27,7 @@ export function Sidebar({
   activeTransfersCount,
   pendingCommitCount = 0,
   onOpenConnect,
+  onSelectProvider,
   onOpenNewPartition,
   onEditPartition,
   onOpenNotepad,
@@ -151,15 +153,19 @@ export function Sidebar({
                             ? "bg-accent/15 font-medium text-ink"
                             : "text-ink hover:bg-panel/60"
                         }`}
-                        onClick={() =>
+                        onClick={() => {
+                          if (onSelectProvider) {
+                            onSelectProvider(p);
+                            return;
+                          }
                           openSection({
                             section: isPortal ? "portal" : "provider",
                             title: isPortal ? `${p.displayName} Web` : p.displayName,
                             providerId: p.id,
                             folderId: rootId,
                             breadcrumbs: [{ id: rootId, label: p.displayName }],
-                          })
-                        }
+                          });
+                        }}
                         onDragOver={(e) => {
                           if (onDropOnTarget && !isPortal) e.preventDefault();
                         }}

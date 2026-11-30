@@ -346,59 +346,6 @@ export function SettingsView({
             </div>
           </section>
 
-          <section className="space-y-3 border border-line bg-panel p-4">
-            <h2 className="text-sm font-medium text-ink">OAuth Client Configuration (Optional)</h2>
-            <p className="text-xs text-muted">
-              Provide custom desktop OAuth app IDs if not bundled via environment configuration.
-              User access and refresh tokens remain exclusively inside the OS credential vault.
-            </p>
-            <div className="space-y-3">
-              <label className="block text-xs">
-                <span className="text-muted">Google OAuth Client ID</span>
-                <input
-                  className="mt-1 w-full border border-line bg-panel-2 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
-                  onChange={(e) => setForm({ ...form, googleClientId: e.target.value || null })}
-                  placeholder="Optional Google Desktop Client ID"
-                  type="text"
-                  value={form.googleClientId ?? ""}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="text-muted">Google OAuth Client Secret</span>
-                <input
-                  className="mt-1 w-full border border-line bg-panel-2 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
-                  onChange={(e) => setForm({ ...form, googleClientSecret: e.target.value || null })}
-                  placeholder="Optional Google Client Secret"
-                  type="password"
-                  value={form.googleClientSecret ?? ""}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="text-muted">Microsoft OneDrive Client ID</span>
-                <input
-                  className="mt-1 w-full border border-line bg-panel-2 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
-                  onChange={(e) => setForm({ ...form, onedriveClientId: e.target.value || null })}
-                  placeholder="Optional Microsoft Entra Application ID"
-                  type="text"
-                  value={form.onedriveClientId ?? ""}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="text-muted">Dropbox OAuth App Key (Client ID)</span>
-                <input
-                  className="mt-1 w-full border border-line bg-panel-2 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
-                  onChange={(e) => setForm({ ...form, dropboxClientId: e.target.value || null })}
-                  placeholder="Saved automatically after connecting Dropbox OAuth once"
-                  type="text"
-                  value={form.dropboxClientId ?? ""}
-                />
-                <span className="mt-1 block text-[11px] text-muted">
-                  Register redirect URI <code className="text-ink">http://127.0.0.1:53682/oauth/callback</code> and enable PKCE public clients in the Dropbox App Console.
-                </span>
-              </label>
-            </div>
-          </section>
-
           <div className="flex items-center justify-between gap-4">
             <div className="text-xs">
               {statusMessage ? <span className="text-success">{statusMessage}</span> : null}

@@ -8,7 +8,7 @@ import { PartitionWizardDialog } from "../../src/features/partitions/PartitionWi
 import { ProviderDialog } from "../../src/features/providers/ProviderDialog";
 import { useExplorerStore } from "../../src/stores/explorerStore";
 import type { CloudFile } from "../../src/types/filesystem";
-import type { ProviderCatalogEntry, ProviderRecord } from "../../src/types/providers";
+import type { ProviderRecord } from "../../src/types/providers";
 
 const mockInvoke = vi.fn();
 
@@ -211,16 +211,9 @@ describe("Milestone 13 UI Regression Suite", () => {
     expect(onCopy).toHaveBeenCalledWith(sampleItems[1]);
   });
 
-  it("renders honest catalog and allows WebDAV connection in ProviderDialog and PartitionWizardDialog", async () => {
+  it("renders Nextcloud and Koofr options and allows WebDAV connection in ProviderDialog and PartitionWizardDialog", async () => {
     const user = userEvent.setup();
-    const catalog: ProviderCatalogEntry[] = [
-      { providerType: "google_drive", displayName: "Google Drive", authKind: "oauth_pkce", available: true, statusNote: "OAuth 2.0" },
-      { providerType: "onedrive", displayName: "OneDrive", authKind: "oauth_pkce", available: true, statusNote: "Graph" },
-      { providerType: "webdav", displayName: "WebDAV", authKind: "basic_credentials", available: true, statusNote: "HTTPS" },
-      { providerType: "terabox", displayName: "TeraBox", authKind: "unavailable", available: false, statusNote: "No official API" },
-    ];
     mockInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "list_provider_catalog") return catalog;
       if (cmd === "connect_webdav") return { ...sampleProvider, providerType: "webdav", displayName: "Nextcloud" };
       if (cmd === "vfs_list_dir") return { items: [], nextCursor: null };
       return null;
@@ -229,23 +222,18 @@ describe("Milestone 13 UI Regression Suite", () => {
     const onConnected = vi.fn();
     render(<ProviderDialog onClose={() => {}} onConnected={onConnected} open />);
 
-    await waitFor(() => {
-      expect(screen.getByText("Desktop Portal")).toBeInTheDocument();
-      expect(screen.getByText("No API Needed")).toBeInTheDocument();
-    });
+    expect(screen.getByRole("button", { name: /10 GB Free/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Self-Hosted/i })).toBeInTheDocument();
+    expect(screen.getByDisplayValue("https://app.koofr.net/dav/Koofr/")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /TeraBox/i }));
-    expect(screen.getByText("No official API")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Open TeraBox Web View/i })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /WebDAV/i }));
+    await user.click(screen.getByRole("button", { name: /Self-Hosted/i }));
     await user.type(
-      screen.getByPlaceholderText("https://cloud.example.com/remote.php/dav/files/user"),
+      screen.getByPlaceholderText("https://your-nextcloud-host/remote.php/dav/files/USERNAME/"),
       "https://dav.example.com/",
     );
     await user.type(screen.getByLabelText("Username"), "alice");
-    await user.type(screen.getByLabelText("Password / App Password"), "secret");
-    await user.click(screen.getByRole("button", { name: "Connect WebDAV" }));
+    await user.type(screen.getByLabelText("App Password"), "secret");
+    await user.click(screen.getByRole("button", { name: "Connect Nextcloud" }));
 
     await waitFor(() => {
       expect(onConnected).toHaveBeenCalled();

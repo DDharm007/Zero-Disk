@@ -91,7 +91,7 @@ import { useExplorerStore } from "../stores/explorerStore";
 import { useTransferStore } from "../stores/transferStore";
 import type { CommitOpRecord, CommitStats } from "../types/commits";
 import type { FavoriteRecord, RecentItemRecord, SkippedSearchProvider } from "../types/favorites";
-import type { CloudFile } from "../types/filesystem";
+import type { CloudFile, ProviderType } from "../types/filesystem";
 import type { TerminalIdentity } from "../types/identity";
 import type { PartitionView } from "../types/partitions";
 import type { ProviderRecord } from "../types/providers";
@@ -143,6 +143,8 @@ export default function App() {
   const [skippedSearchProviders, setSkippedSearchProviders] = useState<SkippedSearchProvider[]>([]);
 
   const [connectOpen, setConnectOpen] = useState(false);
+  const [connectInitialProvider, setConnectInitialProvider] = useState<ProviderType | null>(null);
+  const [connectUpgradeNotice, setConnectUpgradeNotice] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editingPartition, setEditingPartition] = useState<PartitionView | null>(null);
   const [backendConnected, setBackendConnected] = useState(false);
@@ -695,6 +697,53 @@ export default function App() {
     }
   }
 
+  function openCloudDrive(p: ProviderRecord) {
+    const isPortal = p.providerType.startsWith("portal_");
+    if (!isPortal) {
+      const rootId = p.rootIdentifier || "root";
+      openSection({
+        section: "provider",
+        title: p.displayName,
+        providerId: p.id,
+        folderId: rootId,
+        breadcrumbs: [{ id: rootId, label: p.displayName }],
+      });
+      return;
+    }
+
+    const portalKey = p.providerType.replace("portal_", "");
+    if (portalKey === "terabox") {
+      openSection({
+        section: "portal",
+        title: `${p.displayName} Web`,
+        providerId: p.id,
+        folderId: portalKey,
+        breadcrumbs: [{ id: portalKey, label: `${p.displayName} Web` }],
+      });
+      return;
+    }
+
+    const matchingNative = providers.find((other) => other.providerType === portalKey);
+    if (matchingNative) {
+      const rootId = matchingNative.rootIdentifier || "root";
+      openSection({
+        section: "provider",
+        title: matchingNative.displayName,
+        providerId: matchingNative.id,
+        folderId: rootId,
+        breadcrumbs: [{ id: rootId, label: matchingNative.displayName }],
+      });
+      return;
+    }
+
+    const targetType = portalKey as ProviderType;
+    setConnectInitialProvider(targetType);
+    setConnectUpgradeNotice(
+      `${p.displayName} is currently saved as Web View Only. Connect Explorer Drive below (Access Token or OAuth App Key) so clicking ${p.displayName} opens ZeroDisk's custom Windows-style Explorer and commits changes directly to your cloud.`,
+    );
+    setConnectOpen(true);
+  }
+
   async function onDisconnect(providerId: string) {
     try {
       await disconnectProvider(providerId);
@@ -1226,9 +1275,14 @@ export default function App() {
           activeTransfersCount={activeTransfersCount}
           onDropOnTarget={handleDropOnTarget}
           onEditPartition={(part) => setEditingPartition(part)}
-          onOpenConnect={() => setConnectOpen(true)}
+          onOpenConnect={() => {
+            setConnectInitialProvider(null);
+            setConnectUpgradeNotice(null);
+            setConnectOpen(true);
+          }}
           onOpenNewPartition={() => setWizardOpen(true)}
           onOpenNotepad={() => setNotepadState({ open: true, item: null })}
+          onSelectProvider={openCloudDrive}
           partitions={partitions}
           pendingCommitCount={
             (commitStats?.stagedCount ?? 0) +
@@ -1535,7 +1589,11 @@ export default function App() {
                         </h2>
                         <button
                           className="inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-panel px-3 py-1.5 text-xs text-ink transition-colors hover:border-accent"
-                          onClick={() => setConnectOpen(true)}
+                          onClick={() => {
+                            setConnectInitialProvider(null);
+                            setConnectUpgradeNotice(null);
+                            setConnectOpen(true);
+                          }}
                           type="button"
                         >
                           <i aria-hidden="true" className="fa-solid fa-plus text-[10px] text-accent" />
@@ -1557,7 +1615,6 @@ export default function App() {
                             const portalKey = isPortal
                               ? p.providerType.replace("portal_", "")
                               : "";
-                            const rootId = isPortal ? portalKey : p.rootIdentifier || "root";
                             const letter = driveLetters.get(p.id);
 
                             return (
@@ -1567,20 +1624,7 @@ export default function App() {
                               >
                                 <button
                                   className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
-                                  onClick={() =>
-                                    openSection({
-                                      section: isPortal ? "portal" : "provider",
-                                      title: isPortal ? `${p.displayName} Web` : p.displayName,
-                                      providerId: p.id,
-                                      folderId: rootId,
-                                      breadcrumbs: [
-                                        {
-                                          id: rootId,
-                                          label: isPortal ? `${p.displayName} Web` : p.displayName,
-                                        },
-                                      ],
-                                    })
-                                  }
+                                  onClick={() => openCloudDrive(p)}
                                   type="button"
                                 >
                                   <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-line/80 bg-panel-2">
@@ -1601,7 +1645,11 @@ export default function App() {
                                       <span className="truncate text-sm font-medium text-ink">
                                         {p.displayName}
                                       </span>
-                                      {letter ? (
+                                      {isPortal ? (
+                                        <span className="rounded border border-amber-500/40 bg-amber-500/12 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                          {portalKey === "terabox" ? "Web View" : "Switch to Explorer"}
+                                        </span>
+                                      ) : letter ? (
                                         <span className="rounded bg-panel-2 px-1.5 py-0.5 text-[10px] text-muted">
                                           {letter}:
                                         </span>
@@ -1622,14 +1670,18 @@ export default function App() {
                                     <div className="mt-1.5 truncate text-[11px] text-muted">
                                       {hasQuota
                                         ? `${formatBytes(free)} free of ${formatBytes(total)}`
-                                        : `${p.accountIdentifier} · ${p.connectionStatus}`}
+                                        : isPortal
+                                          ? portalKey === "terabox"
+                                            ? "Browser web session · connected"
+                                            : "Web session only · click to switch to Explorer"
+                                          : `${p.accountIdentifier} · ${p.connectionStatus}`}
                                     </div>
                                   </div>
                                 </button>
 
                                 <button
                                   aria-label={`Disconnect ${p.displayName}`}
-                                  className="absolute top-3 right-3 rounded p-1 text-xs text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
+                                  className="absolute top-3 right-3 rounded p-1 text-xs text-muted opacity-65 transition-opacity hover:text-danger group-hover:opacity-100"
                                   onClick={() => void onDisconnect(p.id)}
                                   title={`Disconnect ${p.displayName}`}
                                   type="button"
@@ -1653,15 +1705,20 @@ export default function App() {
                       <div>
                         <p className="text-sm font-medium text-ink">No cloud drives connected</p>
                         <p className="mt-1 text-xs text-muted">
-                          Sign in to a cloud account to mount it as a ZeroDisk drive.
+                          Connect Koofr or Nextcloud (zero API keys required) to mount a ZeroDisk
+                          virtual SSD drive.
                         </p>
                       </div>
                       <button
                         className="rounded-lg bg-accent px-4 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90"
-                        onClick={() => setConnectOpen(true)}
+                        onClick={() => {
+                          setConnectInitialProvider(null);
+                          setConnectUpgradeNotice(null);
+                          setConnectOpen(true);
+                        }}
                         type="button"
                       >
-                        Connect Cloud Storage
+                        Connect Nextcloud / Koofr
                       </button>
                     </div>
                   )}
@@ -2062,9 +2119,23 @@ export default function App() {
       />
 
       <ProviderDialog
-        onClose={() => setConnectOpen(false)}
+        initialProvider={connectInitialProvider}
+        onClose={() => {
+          setConnectOpen(false);
+          setConnectInitialProvider(null);
+          setConnectUpgradeNotice(null);
+        }}
         onConnected={(provider) => {
-          setProviders((prev) => [...prev, provider]);
+          const redundantPortal = providers.find(
+            (existing) => existing.providerType === `portal_${provider.providerType}`,
+          );
+          if (redundantPortal) {
+            void disconnectProvider(redundantPortal.id).catch(() => {});
+          }
+          setProviders((prev) => [
+            ...prev.filter((existing) => existing.providerType !== `portal_${provider.providerType}`),
+            provider,
+          ]);
           openSection({
             section: "provider",
             title: provider.displayName,
@@ -2075,6 +2146,7 @@ export default function App() {
             ],
           });
         }}
+        upgradeNotice={connectUpgradeNotice}
         onRequestPortalLogin={(portal) => void handleConnectPortal(portal)}
         onPortalOpened={(record) => {
           const portalKey = record.providerType.replace("portal_", "");

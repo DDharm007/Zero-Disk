@@ -134,16 +134,7 @@ impl AuthManager {
         let providers = self.db.list_providers()?;
         for record in providers {
             if record.provider_type.starts_with("portal_") {
-                if !record.config_json.contains("\"authVerified\":true") {
-                    let _ = self.db.delete_provider(&record.id);
-                    continue;
-                }
-                let _ = self.db.update_provider_status_and_quota(
-                    &record.id,
-                    "connected",
-                    None,
-                    None,
-                );
+                let _ = self.db.delete_provider(&record.id);
                 continue;
             }
             let creds = match self.secrets.get_credentials(&record.id)? {

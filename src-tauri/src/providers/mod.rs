@@ -17,39 +17,12 @@ pub struct ProviderCatalogEntry {
 }
 
 pub fn provider_catalog() -> Vec<ProviderCatalogEntry> {
-    vec![
-        ProviderCatalogEntry {
-            provider_type: "google_drive".into(),
-            display_name: "Google Drive".into(),
-            auth_kind: "oauth2_pkce".into(),
-            available: true,
-            status_note: "Official Google Drive API v3 (My Drive, Shared Drives, Workspace exports)."
-                .into(),
-        },
-        ProviderCatalogEntry {
-            provider_type: "onedrive".into(),
-            display_name: "Microsoft OneDrive".into(),
-            auth_kind: "oauth2_pkce".into(),
-            available: true,
-            status_note: "Official Microsoft Graph v1.0 (My Files, Shared, resumable sessions)."
-                .into(),
-        },
-        ProviderCatalogEntry {
-            provider_type: "dropbox".into(),
-            display_name: "Dropbox".into(),
-            auth_kind: "oauth2_pkce".into(),
-            available: true,
-            status_note: "Mount Dropbox as a native drive with folder creation, uploads, and editing."
-                .into(),
-        },
-        ProviderCatalogEntry {
-            provider_type: "webdav".into(),
-            display_name: "WebDAV".into(),
-            auth_kind: "basic_https".into(),
-            available: true,
-            status_note: "RFC 4918 WebDAV over HTTPS (PROPFIND, GET Range, PUT, MKCOL, MOVE, COPY)."
-                .into(),
-        },
-        terabox::terabox_catalog_entry(),
-    ]
+    vec![ProviderCatalogEntry {
+        provider_type: "webdav".into(),
+        display_name: "WebDAV (Nextcloud & Koofr)".into(),
+        auth_kind: "basic_https".into(),
+        available: true,
+        status_note: "Zero API keys required. Connect Nextcloud or Koofr natively over HTTPS WebDAV with real-time Explorer and Commit Agent sync."
+            .into(),
+    }]
 }
