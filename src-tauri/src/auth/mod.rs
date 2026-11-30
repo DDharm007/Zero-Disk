@@ -17,7 +17,6 @@ use crate::filesystem::service::FilesystemService;
 use crate::providers::dropbox::{DropboxBackend, DropboxConfig};
 use crate::providers::google_drive::{GoogleDriveBackend, GoogleDriveConfig};
 use crate::providers::onedrive::{OneDriveBackend, OneDriveConfig};
-use crate::providers::portal_drive::PortalDriveBackend;
 use crate::providers::webdav::{WebDavBackend, WebDavConfig};
 use crate::security::keyring_store::{SecretStore, StoredCredentials};
 
@@ -107,7 +106,7 @@ impl AuthManager {
 
     pub fn restore_connected_providers(
         self: &Arc<Self>,
-        data_dir: &std::path::Path,
+        _data_dir: &std::path::Path,
     ) -> Result<(), AppError> {
         let providers = self.db.list_providers()?;
         for record in providers {
@@ -116,21 +115,12 @@ impl AuthManager {
                     let _ = self.db.delete_provider(&record.id);
                     continue;
                 }
-                if let Ok(backend) = PortalDriveBackend::new(
-                    record.id.clone(),
-                    &record.provider_type,
-                    data_dir,
-                ) {
-                    let backend = Arc::new(backend);
-                    let quota = backend.quota_snapshot();
-                    self.fs.register_backend(record.id.clone(), backend)?;
-                    let _ = self.db.update_provider_status_and_quota(
-                        &record.id,
-                        "connected",
-                        quota.total_bytes.map(|v| v as i64),
-                        quota.used_bytes.map(|v| v as i64),
-                    );
-                }
+                let _ = self.db.update_provider_status_and_quota(
+                    &record.id,
+                    "connected",
+                    None,
+                    None,
+                );
                 continue;
             }
             let creds = match self.secrets.get_credentials(&record.id)? {
@@ -294,8 +284,15 @@ impl AuthManager {
                 self.clone(),
                 self.http.clone(),
             ));
-            let profile = backend.fetch_user_email().await?;
             use crate::filesystem::traits::StorageBackend;
+            backend
+                .list_dir("root", None, 1)
+                .await
+                .map_err(AppError::from)?;
+            let profile = backend
+                .fetch_user_email()
+                .await
+                .unwrap_or_else(|_| "Dropbox Account".into());
             let quota = backend.get_quota().await.ok();
             self.fs.register_backend(provider_id.clone(), backend)?;
             let now = chrono::Utc::now().to_rfc3339();
@@ -505,8 +502,15 @@ impl AuthManager {
                             self.clone(),
                             self.http.clone(),
                         ));
-                        let profile = backend.fetch_user_email().await?;
                         use crate::filesystem::traits::StorageBackend;
+                        backend
+                            .list_dir("root", None, 1)
+                            .await
+                            .map_err(AppError::from)?;
+                        let profile = backend
+                            .fetch_user_email()
+                            .await
+                            .unwrap_or_else(|_| "Dropbox Account".into());
                         let quota = backend.get_quota().await.ok();
                         self.fs.register_backend(provider_id.clone(), backend)?;
                         (
@@ -553,8 +557,15 @@ impl AuthManager {
                             self.clone(),
                             self.http.clone(),
                         ));
-                        let profile = backend.fetch_user_email().await?;
                         use crate::filesystem::traits::StorageBackend;
+                        backend
+                            .list_dir("root", None, 1)
+                            .await
+                            .map_err(AppError::from)?;
+                        let profile = backend
+                            .fetch_user_email()
+                            .await
+                            .unwrap_or_else(|_| "Dropbox Account".into());
                         let quota = backend.get_quota().await.ok();
                         self.fs.register_backend(provider_id.clone(), backend)?;
                         (

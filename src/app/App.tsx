@@ -210,11 +210,11 @@ export default function App() {
             : [...prev, record],
         );
         openSection({
-          section: "provider",
-          title: record.displayName,
+          section: "portal",
+          title: `${record.displayName} Web`,
           providerId: record.id,
-          folderId: "root",
-          breadcrumbs: [{ id: "root", label: record.displayName }],
+          folderId: portal,
+          breadcrumbs: [{ id: portal, label: `${record.displayName} Web` }],
         });
       } catch (err) {
         setPortalAuthError(extractErrorMessage(err, "Cloud login verification failed."));
@@ -624,11 +624,11 @@ export default function App() {
     const existing = providers.find((p) => p.providerType === `portal_${portal}`);
     if (existing) {
       openSection({
-        section: "provider",
-        title: existing.displayName,
+        section: "portal",
+        title: `${existing.displayName} Web`,
         providerId: existing.id,
-        folderId: "root",
-        breadcrumbs: [{ id: "root", label: existing.displayName }],
+        folderId: portal,
+        breadcrumbs: [{ id: portal, label: `${existing.displayName} Web` }],
       });
       return;
     }
@@ -1429,9 +1429,11 @@ export default function App() {
                             const hasQuota = total > 0;
                             const free = hasQuota ? Math.max(0, total - used) : 0;
                             const pct = hasQuota ? Math.min(100, Math.round((used / total) * 100)) : 0;
-                            const rootId = p.providerType.startsWith("portal_")
-                              ? "root"
-                              : p.rootIdentifier || "root";
+                            const isPortal = p.providerType.startsWith("portal_");
+                            const portalKey = isPortal
+                              ? p.providerType.replace("portal_", "")
+                              : "";
+                            const rootId = isPortal ? portalKey : p.rootIdentifier || "root";
                             const letter = driveLetters.get(p.id);
 
                             return (
@@ -1443,14 +1445,14 @@ export default function App() {
                                   className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                                   onClick={() =>
                                     openSection({
-                                      section: "provider",
-                                      title: p.displayName,
+                                      section: isPortal ? "portal" : "provider",
+                                      title: isPortal ? `${p.displayName} Web` : p.displayName,
                                       providerId: p.id,
                                       folderId: rootId,
                                       breadcrumbs: [
                                         {
                                           id: rootId,
-                                          label: p.displayName,
+                                          label: isPortal ? `${p.displayName} Web` : p.displayName,
                                         },
                                       ],
                                     })
@@ -1919,20 +1921,32 @@ export default function App() {
 
       <ProviderDialog
         onClose={() => setConnectOpen(false)}
-        onConnected={(provider) => setProviders((prev) => [...prev, provider])}
+        onConnected={(provider) => {
+          setProviders((prev) => [...prev, provider]);
+          openSection({
+            section: "provider",
+            title: provider.displayName,
+            providerId: provider.id,
+            folderId: provider.rootIdentifier || "root",
+            breadcrumbs: [
+              { id: provider.rootIdentifier || "root", label: provider.displayName },
+            ],
+          });
+        }}
         onRequestPortalLogin={(portal) => void handleConnectPortal(portal)}
         onPortalOpened={(record) => {
+          const portalKey = record.providerType.replace("portal_", "");
           setProviders((prev) =>
             prev.some((p) => p.id === record.id)
               ? prev.map((p) => (p.id === record.id ? record : p))
               : [...prev, record],
           );
           openSection({
-            section: "provider",
-            title: record.displayName,
+            section: "portal",
+            title: `${record.displayName} Web`,
             providerId: record.id,
-            folderId: "root",
-            breadcrumbs: [{ id: "root", label: record.displayName }],
+            folderId: portalKey,
+            breadcrumbs: [{ id: portalKey, label: `${record.displayName} Web` }],
           });
         }}
         open={connectOpen}

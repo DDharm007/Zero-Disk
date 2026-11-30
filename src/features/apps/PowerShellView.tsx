@@ -35,17 +35,14 @@ export function driveLettersForProviders(
 ): { letter: string; provider: ProviderRecord }[] {
   const preferred: Record<string, string> = {
     google_drive: "G",
-    portal_google_drive: "G",
     dropbox: "D",
-    portal_dropbox: "D",
     onedrive: "O",
-    portal_onedrive: "O",
-    terabox: "T",
-    portal_terabox: "T",
     webdav: "W",
   };
   const used = new Set<string>(["C"]);
-  return providers.map((p) => {
+  return providers
+    .filter((p) => !p.providerType.startsWith("portal_"))
+    .map((p) => {
       let letter = preferred[p.providerType] ?? "Z";
       if (used.has(letter)) {
         for (const cand of "EFGHIJKLMNOPQRSTUVWXYZ") {

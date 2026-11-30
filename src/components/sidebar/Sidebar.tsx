@@ -107,65 +107,71 @@ export function Sidebar({
           ) : (
             <ul className="space-y-0.5">
               {providers.map((p) => {
-                const expanded = expandedProviders[p.id] ?? true;
+                const pt = String(p.providerType);
+                const isPortal = pt.startsWith("portal_");
+                const portalKey = isPortal ? pt.replace("portal_", "") : "";
+                const expanded = !isPortal && (expandedProviders[p.id] ?? true);
                 const isProviderActive =
                   (activeTab?.section === "provider" || activeTab?.section === "portal") &&
                   activeTab.providerId === p.id;
-                const pt = String(p.providerType);
-                const rootId = pt.startsWith("portal_") ? "root" : p.rootIdentifier || "root";
+                const rootId = isPortal ? portalKey : p.rootIdentifier || "root";
                 const rootLabel =
-                  pt === "google_drive" || pt === "portal_google_drive"
+                  pt === "google_drive"
                     ? "My Drive"
-                    : pt === "onedrive" || pt === "portal_onedrive"
+                    : pt === "onedrive"
                       ? "My Files"
-                      : pt === "dropbox" || pt === "portal_dropbox"
+                      : pt === "dropbox"
                         ? "All Files"
                         : "Remote Root";
 
                 return (
                   <li key={p.id}>
                     <div className="flex items-center">
-                      <button
-                        aria-expanded={expanded}
-                        aria-label={`Toggle ${p.displayName}`}
-                        className="px-1.5 py-1 text-[10px] text-muted hover:text-ink"
-                        onClick={() =>
-                          setExpandedProviders((prev) => ({ ...prev, [p.id]: !expanded }))
-                        }
-                        type="button"
-                      >
-                        <i
-                          aria-hidden="true"
-                          className={`fa-solid ${expanded ? "fa-chevron-down" : "fa-chevron-right"}`}
-                        />
-                      </button>
+                      {!isPortal ? (
+                        <button
+                          aria-expanded={expanded}
+                          aria-label={`Toggle ${p.displayName}`}
+                          className="px-1.5 py-1 text-[10px] text-muted hover:text-ink"
+                          onClick={() =>
+                            setExpandedProviders((prev) => ({ ...prev, [p.id]: !expanded }))
+                          }
+                          type="button"
+                        >
+                          <i
+                            aria-hidden="true"
+                            className={`fa-solid ${expanded ? "fa-chevron-down" : "fa-chevron-right"}`}
+                          />
+                        </button>
+                      ) : null}
                       <button
                         className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                          isProviderActive && activeTab?.folderId === rootId
+                          isProviderActive && (isPortal || activeTab?.folderId === rootId)
                             ? "bg-accent/15 font-medium text-ink"
                             : "text-ink hover:bg-panel/60"
                         }`}
                         onClick={() =>
                           openSection({
-                            section: "provider",
-                            title: p.displayName,
+                            section: isPortal ? "portal" : "provider",
+                            title: isPortal ? `${p.displayName} Web` : p.displayName,
                             providerId: p.id,
                             folderId: rootId,
                             breadcrumbs: [{ id: rootId, label: p.displayName }],
                           })
                         }
                         onDragOver={(e) => {
-                          if (onDropOnTarget) e.preventDefault();
+                          if (onDropOnTarget && !isPortal) e.preventDefault();
                         }}
                         onDrop={(e) => {
-                          onDropOnTarget?.(
-                            {
-                              providerId: p.id,
-                              folderId: rootId,
-                              partitionId: null,
-                            },
-                            e,
-                          );
+                          if (!isPortal) {
+                            onDropOnTarget?.(
+                              {
+                                providerId: p.id,
+                                folderId: rootId,
+                                partitionId: null,
+                              },
+                              e,
+                            );
+                          }
                         }}
                         type="button"
                       >
@@ -387,15 +393,11 @@ export function Sidebar({
               </span>
             ) : null}
           </button>
-          {providers.some(
-            (p) => p.providerType === "google_drive" || p.providerType.startsWith("portal_"),
-          ) ? (
+          {providers.some((p) => p.providerType === "google_drive") ? (
             <button
               className={navCls(activeTab?.section === "trash")}
               onClick={() => {
-                const firstTrashProvider = providers.find(
-                  (p) => p.providerType === "google_drive" || p.providerType.startsWith("portal_"),
-                );
+                const firstTrashProvider = providers.find((p) => p.providerType === "google_drive");
                 openSection({
                   section: "trash",
                   title: "Trash",

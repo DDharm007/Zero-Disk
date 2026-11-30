@@ -202,6 +202,13 @@ export function ProviderDialog({
                 statusNote: "Connect Nextcloud, ownCloud, Koofr, pCloud, or any HTTPS WebDAV server with no developer API key.",
               },
               {
+                providerType: "dropbox",
+                displayName: "Dropbox",
+                authKind: "oauth2_pkce",
+                available: true,
+                statusNote: "Sync real Dropbox folders & files via Access Token or OAuth App Key, or open Dropbox Web View.",
+              },
+              {
                 providerType: "google_drive",
                 displayName: "Google Drive",
                 authKind: "oauth2_pkce",
@@ -254,16 +261,17 @@ export function ProviderDialog({
       ) : null}
 
       {portalKind ? (
-        <div className="mt-4 border border-line bg-panel-2 p-3">
+        <div className="mt-4 rounded-xl border border-line bg-panel-2 p-3">
           <div className="text-xs font-medium text-ink">
-            Direct Desktop Session (No Developer API Required)
+            Live Cloud Web Session (No API Credentials Required)
           </div>
           <p className="mt-1 text-[11px] leading-4 text-muted">
-            Sign in normally with your existing account inside a native ZeroDisk desktop window—no
-            Google, Microsoft, or third-party developer credentials needed.
+            Opens the official cloud website inside ZeroDisk so folders and uploads go straight to
+            your real cloud account. To also create folders inside ZeroDisk&apos;s Explorer view,
+            link with a token or OAuth Client ID below.
           </p>
           <button
-            className="mt-2.5 w-full border border-accent bg-accent px-3 py-2 text-xs font-medium text-white hover:opacity-90"
+            className="mt-2.5 w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs font-medium text-ink hover:border-accent"
             onClick={() => void handleOpenPortal(portalKind)}
             type="button"
           >
@@ -361,46 +369,44 @@ export function ProviderDialog({
               </label>
             </>
           ) : (
-            <details className="border border-line bg-panel-2 p-2.5 text-xs">
-              <summary className="cursor-pointer font-medium text-muted hover:text-ink">
-                Advanced: Mount as Native Cloud Drive (VFS Folder + Editor Sync)
-              </summary>
-              <div className="mt-2.5 space-y-2.5">
-                {selected === "dropbox" ? (
-                  <label className="block text-xs text-muted">
-                    Dropbox Access Token (mounts native Dropbox (D:) drive)
-                    <input
-                      className="mt-1 w-full border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
-                      onChange={(e) => setDropboxToken(e.target.value)}
-                      placeholder="Paste Dropbox access token"
-                      type="password"
-                      value={dropboxToken}
-                    />
-                  </label>
-                ) : null}
+            <div className="space-y-2.5 rounded-xl border border-line bg-panel-2 p-3 text-xs">
+              <div className="font-medium text-ink">
+                Native Cloud Sync (Creates real folders &amp; files on your cloud)
+              </div>
+              {selected === "dropbox" ? (
                 <label className="block text-xs text-muted">
-                  OAuth Client ID
+                  Dropbox Access Token (recommended — instant real Dropbox sync)
                   <input
-                    className="mt-1 w-full border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
-                    onChange={(e) => setClientId(e.target.value)}
-                    placeholder="Optional custom OAuth 2.0 Client ID"
-                    value={clientId}
+                    className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                    onChange={(e) => setDropboxToken(e.target.value)}
+                    placeholder="Paste Dropbox access token (sl. / APP token)"
+                    type="password"
+                    value={dropboxToken}
                   />
                 </label>
-                {selected === "google_drive" ? (
-                  <label className="block text-xs text-muted">
-                    OAuth Client Secret
-                    <input
-                      className="mt-1 w-full border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
-                      onChange={(e) => setClientSecret(e.target.value)}
-                      placeholder="Optional Desktop OAuth Secret"
-                      type="password"
-                      value={clientSecret}
-                    />
-                  </label>
-                ) : null}
-              </div>
-            </details>
+              ) : null}
+              <label className="block text-xs text-muted">
+                OAuth Client ID {selected === "dropbox" ? "(or leave blank if using Access Token)" : ""}
+                <input
+                  className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder="Optional custom OAuth 2.0 Client ID"
+                  value={clientId}
+                />
+              </label>
+              {selected === "google_drive" ? (
+                <label className="block text-xs text-muted">
+                  OAuth Client Secret
+                  <input
+                    className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                    onChange={(e) => setClientSecret(e.target.value)}
+                    placeholder="Optional Desktop OAuth Secret"
+                    type="password"
+                    value={clientSecret}
+                  />
+                </label>
+              ) : null}
+            </div>
           )}
 
           {error ? <p className="text-xs text-danger">{error}</p> : null}

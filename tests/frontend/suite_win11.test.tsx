@@ -103,7 +103,7 @@ describe("Windows 11 Cloud Suite & Office/PDF Codecs", () => {
       },
     ];
     const mapped = driveLettersForProviders(providers);
-    expect(mapped.map((m) => m.letter)).toEqual(["G", "D", "T"]);
+    expect(mapped.map((m) => m.letter)).toEqual(["G", "D"]);
   });
 
   it("invokes FolderContextMenu actions cleanly", async () => {
