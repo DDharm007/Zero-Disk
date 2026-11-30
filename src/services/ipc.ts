@@ -103,6 +103,12 @@ export function disconnectProvider(providerId: string): Promise<void> {
   return invoke<void>("disconnect_provider", { providerId });
 }
 
+export type CloudPortalKind = "google_drive" | "onedrive" | "dropbox" | "terabox";
+
+export function openCloudPortal(portal: CloudPortalKind): Promise<void> {
+  return invoke<void>("open_cloud_portal", { portal });
+}
+
 export function listPartitions(): Promise<PartitionView[]> {
   return invoke<PartitionView[]>("list_partitions");
 }

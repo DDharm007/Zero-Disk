@@ -59,7 +59,7 @@ export function TitleBar() {
         className="flex h-full shrink-0 items-center gap-2 border-r border-line px-3"
         data-tauri-drag-region
       >
-        <img alt="" className="h-4 w-4 pointer-events-none" draggable={false} src="/zerodisk-logo.svg" />
+        <img alt="" className="h-5 w-5 pointer-events-none rounded-xs object-contain" draggable={false} src="/zerodisk-logo.png" />
         <span className="pointer-events-none text-xs font-medium tracking-tight text-ink">
           ZeroDisk
         </span>

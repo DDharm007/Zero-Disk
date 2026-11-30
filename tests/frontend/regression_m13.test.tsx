@@ -230,11 +230,13 @@ describe("Milestone 13 UI Regression Suite", () => {
     render(<ProviderDialog onClose={() => {}} onConnected={onConnected} open />);
 
     await waitFor(() => {
-      expect(screen.getByText("Unavailable")).toBeInTheDocument();
+      expect(screen.getByText("Desktop Portal")).toBeInTheDocument();
+      expect(screen.getByText("No API Needed")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: /TeraBox/i }));
     expect(screen.getByText("No official API")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open TeraBox Desktop Window/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /WebDAV/i }));
     await user.type(

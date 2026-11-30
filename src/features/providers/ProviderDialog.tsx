@@ -3,7 +3,9 @@ import {
   connectWebdav,
   extractErrorMessage,
   listProviderCatalog,
+  openCloudPortal,
   startOAuthProvider,
+  type CloudPortalKind,
 } from "../../services/ipc";
 import type { ProviderType } from "../../types/filesystem";
 import type { ProviderCatalogEntry, ProviderRecord } from "../../types/providers";
@@ -14,10 +16,49 @@ type ProviderDialogProps = {
   onConnected: (provider: ProviderRecord) => void;
 };
 
+type WebDavPreset = {
+  id: string;
+  label: string;
+  urlHint: string;
+};
+
+const WEBDAV_PRESETS: WebDavPreset[] = [
+  {
+    id: "nextcloud",
+    label: "Nextcloud",
+    urlHint: "https://your-nextcloud-host/remote.php/dav/files/USERNAME/",
+  },
+  {
+    id: "owncloud",
+    label: "ownCloud",
+    urlHint: "https://your-owncloud-host/remote.php/dav/files/USERNAME/",
+  },
+  {
+    id: "koofr",
+    label: "Koofr",
+    urlHint: "https://app.koofr.net/dav/Koofr/",
+  },
+  {
+    id: "infinicloud",
+    label: "InfiniCLOUD",
+    urlHint: "https://your-node.teracloud.jp/dav/",
+  },
+  {
+    id: "pcloud",
+    label: "pCloud",
+    urlHint: "https://webdav.pcloud.com/",
+  },
+  {
+    id: "custom",
+    label: "Custom HTTPS",
+    urlHint: "https://",
+  },
+];
+
 export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
-  const [selected, setSelected] = useState<ProviderType>("google_drive");
+  const [selected, setSelected] = useState<ProviderType>("webdav");
   const [serverUrl, setServerUrl] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -78,7 +119,25 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
     }
   }
 
+  async function handleOpenPortal(portal: CloudPortalKind) {
+    setError(null);
+    try {
+      await openCloudPortal(portal);
+      onClose();
+    } catch (err) {
+      setError(extractErrorMessage(err, "Could not open cloud portal window."));
+    }
+  }
+
   const activeEntry = catalog.find((c) => c.providerType === selected);
+  const portalKind: CloudPortalKind | null =
+    selected === "google_drive"
+      ? "google_drive"
+      : selected === "onedrive"
+        ? "onedrive"
+        : selected === "terabox"
+          ? "terabox"
+          : null;
 
   return (
     <dialog
@@ -105,32 +164,32 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
           ? catalog
           : ([
               {
+                providerType: "webdav",
+                displayName: "WebDAV",
+                authKind: "basic_https",
+                available: true,
+                statusNote: "Connect Nextcloud, ownCloud, Koofr, pCloud, or any HTTPS WebDAV server with no developer API key.",
+              },
+              {
                 providerType: "google_drive",
                 displayName: "Google Drive",
                 authKind: "oauth2_pkce",
                 available: true,
-                statusNote: "Official Google Drive API v3",
+                statusNote: "Open Google Drive in a native desktop window (no API needed) or link via OAuth.",
               },
               {
                 providerType: "onedrive",
                 displayName: "Microsoft OneDrive",
                 authKind: "oauth2_pkce",
                 available: true,
-                statusNote: "Official Microsoft Graph v1.0",
-              },
-              {
-                providerType: "webdav",
-                displayName: "WebDAV",
-                authKind: "basic_https",
-                available: true,
-                statusNote: "RFC 4918 WebDAV over HTTPS",
+                statusNote: "Open OneDrive in a native desktop window (no API needed) or link via OAuth.",
               },
               {
                 providerType: "terabox",
                 displayName: "TeraBox",
                 authKind: "unavailable",
                 available: false,
-                statusNote: "No public official REST API available.",
+                statusNote: "Open TeraBox directly inside a desktop portal window with zero API keys.",
               },
             ] as ProviderCatalogEntry[])
         ).map((entry) => (
@@ -149,8 +208,10 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
           >
             <div className="flex items-center justify-between">
               <span className="font-medium">{entry.displayName}</span>
-              {!entry.available ? (
-                <span className="text-[11px] text-warning">Unavailable</span>
+              {entry.providerType === "webdav" ? (
+                <span className="text-[11px] text-success">No API Needed</span>
+              ) : !entry.available ? (
+                <span className="text-[11px] text-muted">Desktop Portal</span>
               ) : null}
             </div>
           </button>
@@ -161,6 +222,25 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
         <p className="mt-3 text-xs leading-5 text-muted">{activeEntry.statusNote}</p>
       ) : null}
 
+      {portalKind ? (
+        <div className="mt-4 border border-line bg-panel-2 p-3">
+          <div className="text-xs font-medium text-ink">
+            Direct Desktop Session (No Developer API Required)
+          </div>
+          <p className="mt-1 text-[11px] leading-4 text-muted">
+            Sign in normally with your existing account inside a native ZeroDisk desktop window—no
+            Google, Microsoft, or third-party developer credentials needed.
+          </p>
+          <button
+            className="mt-2.5 w-full border border-accent bg-accent px-3 py-2 text-xs font-medium text-white hover:opacity-90"
+            onClick={() => void handleOpenPortal(portalKind)}
+            type="button"
+          >
+            Open {selected === "google_drive" ? "Google Drive" : selected === "onedrive" ? "OneDrive" : "TeraBox"} Desktop Window
+          </button>
+        </div>
+      ) : null}
+
       {selected === "terabox" ? (
         <div className="mt-5 flex justify-end">
           <button
@@ -169,11 +249,34 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
             onClick={onClose}
             type="button"
           >
-            Cancel
+            Done
           </button>
         </div>
       ) : (
         <form className="mt-4 space-y-3" onSubmit={handleSubmit}>
+          {selected === "webdav" ? (
+            <div>
+              <span className="block text-xs text-muted">Quick Provider Preset (No API Key)</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {WEBDAV_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    className="border border-line bg-panel-2 px-2 py-1 text-[11px] text-ink hover:border-accent"
+                    onClick={() => {
+                      setServerUrl(preset.urlHint);
+                      if (!displayName && preset.id !== "custom") {
+                        setDisplayName(preset.label);
+                      }
+                    }}
+                    type="button"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <label className="block text-xs text-muted">
             Account label (optional)
             <input
@@ -219,28 +322,34 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
               </label>
             </>
           ) : (
-            <>
-              <label className="block text-xs text-muted">
-                OAuth Client ID (or leave blank if configured in Settings / env)
-                <input
-                  className="mt-1 w-full border border-line bg-canvas px-3 py-2 text-sm text-ink outline-none focus:border-accent"
-                  onChange={(e) => setClientId(e.target.value)}
-                  placeholder="OAuth 2.0 Client ID"
-                  value={clientId}
-                />
-              </label>
-              {selected === "google_drive" ? (
+            <details className="border border-line bg-panel-2 p-2.5 text-xs">
+              <summary className="cursor-pointer font-medium text-muted hover:text-ink">
+                Advanced: Link Unified Explorer via Custom OAuth App (Optional)
+              </summary>
+              <div className="mt-2.5 space-y-2.5">
                 <label className="block text-xs text-muted">
-                  OAuth Client Secret (optional for Desktop OAuth clients)
+                  OAuth Client ID
                   <input
-                    className="mt-1 w-full border border-line bg-canvas px-3 py-2 text-sm text-ink outline-none focus:border-accent"
-                    onChange={(e) => setClientSecret(e.target.value)}
-                    type="password"
-                    value={clientSecret}
+                    className="mt-1 w-full border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                    onChange={(e) => setClientId(e.target.value)}
+                    placeholder="Optional custom OAuth 2.0 Client ID"
+                    value={clientId}
                   />
                 </label>
-              ) : null}
-            </>
+                {selected === "google_drive" ? (
+                  <label className="block text-xs text-muted">
+                    OAuth Client Secret
+                    <input
+                      className="mt-1 w-full border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                      onChange={(e) => setClientSecret(e.target.value)}
+                      placeholder="Optional Desktop OAuth Secret"
+                      type="password"
+                      value={clientSecret}
+                    />
+                  </label>
+                ) : null}
+              </div>
+            </details>
           )}
 
           {error ? <p className="text-xs text-danger">{error}</p> : null}
@@ -264,7 +373,7 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
                   : "Waiting for browser…"
                 : selected === "webdav"
                   ? "Connect WebDAV"
-                  : "Authorize in Browser"}
+                  : "Link Explorer Account"}
             </button>
           </div>
         </form>

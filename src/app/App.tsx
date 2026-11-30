@@ -37,6 +37,7 @@ import {
   listPartitions,
   listRecentItems,
   listTransfers,
+  openCloudPortal,
   pauseTransfer,
   pickAndDownloadFile,
   pickAndUploadFiles,
@@ -1057,6 +1058,39 @@ export default function App() {
                     {busy ? "Saving…" : "Save"}
                   </button>
                 </form>
+
+                <section className="mt-8 max-w-2xl">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-medium text-ink">
+                      Direct Cloud Windows (No API Key Required)
+                    </h2>
+                    <span className="text-[11px] text-muted">Sign in with your own account</span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(
+                      [
+                        { id: "google_drive", label: "Google Drive", icon: "fa-brands fa-google-drive" },
+                        { id: "onedrive", label: "OneDrive", icon: "fa-solid fa-cloud" },
+                        { id: "dropbox", label: "Dropbox", icon: "fa-brands fa-dropbox" },
+                        { id: "terabox", label: "TeraBox", icon: "fa-solid fa-box-archive" },
+                      ] as const
+                    ).map((portal) => (
+                      <button
+                        key={portal.id}
+                        className="flex items-center gap-2 border border-line bg-panel px-3 py-2.5 text-left text-xs text-ink hover:border-accent"
+                        onClick={() =>
+                          void openCloudPortal(portal.id).catch((err) =>
+                            setNotice(extractErrorMessage(err, "Could not open cloud portal.")),
+                          )
+                        }
+                        type="button"
+                      >
+                        <i aria-hidden="true" className={`${portal.icon} text-accent`} />
+                        <span>{portal.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
 
                 {providers.length > 0 ? (
                   <section className="mt-8 max-w-2xl">

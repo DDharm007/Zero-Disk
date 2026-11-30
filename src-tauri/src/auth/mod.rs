@@ -240,25 +240,30 @@ impl AuthManager {
                     .filter(|s| !s.trim().is_empty())
                     .or(settings.google_client_id)
                     .or_else(|| std::env::var("ZERODISK_GOOGLE_CLIENT_ID").ok())
+                    .or_else(|| option_env!("ZERODISK_GOOGLE_CLIENT_ID").map(str::to_string))
+                    .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| {
                         AppError::Invalid(
-                            "Google Drive OAuth Client ID is required. Configure it in Settings or the Connect dialog."
+                            "Google Drive desktop OAuth ID is not bundled in this build. Use WebDAV or Open Google Drive Desktop Window (No API Key) — or add a custom OAuth Client ID under Advanced."
                                 .into(),
                         )
                     })?,
                 client_secret_override
                     .filter(|s| !s.trim().is_empty())
                     .or(settings.google_client_secret)
-                    .or_else(|| std::env::var("ZERODISK_GOOGLE_CLIENT_SECRET").ok()),
+                    .or_else(|| std::env::var("ZERODISK_GOOGLE_CLIENT_SECRET").ok())
+                    .or_else(|| option_env!("ZERODISK_GOOGLE_CLIENT_SECRET").map(str::to_string)),
             ),
             ProviderType::OneDrive => (
                 client_id_override
                     .filter(|s| !s.trim().is_empty())
                     .or(settings.onedrive_client_id)
                     .or_else(|| std::env::var("ZERODISK_ONEDRIVE_CLIENT_ID").ok())
+                    .or_else(|| option_env!("ZERODISK_ONEDRIVE_CLIENT_ID").map(str::to_string))
+                    .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| {
                         AppError::Invalid(
-                            "Microsoft OneDrive OAuth Client ID is required. Configure it in Settings or the Connect dialog."
+                            "OneDrive desktop OAuth ID is not bundled in this build. Use WebDAV or Open OneDrive Desktop Window (No API Key) — or add a custom OAuth Client ID under Advanced."
                                 .into(),
                         )
                     })?,

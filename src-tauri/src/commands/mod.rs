@@ -1,5 +1,5 @@
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::database::repositories::{
     AppSettings, FavoriteRecord, ProviderRecord, RecentItemRecord, TransferJobRecord,
@@ -100,6 +100,50 @@ pub async fn start_oauth_provider(
         .auth
         .connect_oauth_interactive(provider_type, client_id, client_secret, display_name)
         .await
+}
+
+#[tauri::command]
+pub async fn open_cloud_portal(app: AppHandle, portal: String) -> Result<(), AppError> {
+    let (label, title, raw_url) = match portal.as_str() {
+        "google_drive" => (
+            "portal-google-drive",
+            "ZeroDisk — Google Drive",
+            "https://drive.google.com",
+        ),
+        "onedrive" => (
+            "portal-onedrive",
+            "ZeroDisk — OneDrive",
+            "https://onedrive.live.com",
+        ),
+        "dropbox" => (
+            "portal-dropbox",
+            "ZeroDisk — Dropbox",
+            "https://www.dropbox.com/home",
+        ),
+        "terabox" => (
+            "portal-terabox",
+            "ZeroDisk — TeraBox",
+            "https://www.terabox.com/main",
+        ),
+        _ => return Err(AppError::Invalid("Unsupported cloud portal.".into())),
+    };
+
+    if let Some(existing) = app.get_webview_window(label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let url = url::Url::parse(raw_url).map_err(|e| AppError::Invalid(e.to_string()))?;
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+        .title(title)
+        .inner_size(1180.0, 740.0)
+        .min_inner_size(840.0, 560.0)
+        .center()
+        .build()
+        .map_err(|e| AppError::Invalid(format!("Failed to open desktop cloud window: {e}")))?;
+    Ok(())
 }
 
 #[tauri::command]

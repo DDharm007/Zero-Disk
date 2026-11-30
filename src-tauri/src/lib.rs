@@ -235,6 +235,7 @@ pub fn run() {
             commands::list_connected_providers,
             commands::connect_webdav,
             commands::start_oauth_provider,
+            commands::open_cloud_portal,
             commands::disconnect_provider,
             commands::list_partitions,
             commands::create_partition,
