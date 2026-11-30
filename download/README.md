@@ -4,7 +4,7 @@
 - **Version:** `0.1.0`
 - **Architecture:** Windows x64 (`x86_64`)
 - **Checksums:** [`SHA256SUMS.txt`](SHA256SUMS.txt)
-- **SHA-256:** `9b3c67093047a10aa7969e8d3f3912580d5b711843dc805b28a5feb56d781a8c`
+- **SHA-256:** `a994097a793e684dc112a080370e1caecfce850e7332d49ae4aa15a465afab08`
 
 ## Integrity Verification
 

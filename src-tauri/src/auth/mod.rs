@@ -112,6 +112,10 @@ impl AuthManager {
         let providers = self.db.list_providers()?;
         for record in providers {
             if record.provider_type.starts_with("portal_") {
+                if !record.config_json.contains("\"authVerified\":true") {
+                    let _ = self.db.delete_provider(&record.id);
+                    continue;
+                }
                 if let Ok(backend) = PortalDriveBackend::new(
                     record.id.clone(),
                     &record.provider_type,

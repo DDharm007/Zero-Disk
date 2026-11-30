@@ -119,6 +119,10 @@ export function openCloudPortal(portal: CloudPortalKind): Promise<void> {
   return invoke<void>("open_cloud_portal", { portal });
 }
 
+export function beginPortalLogin(portal: CloudPortalKind): Promise<void> {
+  return invoke<void>("begin_portal_login", { portal });
+}
+
 export function connectCloudPortal(portal: CloudPortalKind): Promise<ProviderRecord> {
   return invoke<ProviderRecord>("connect_cloud_portal", { portal });
 }
@@ -129,8 +133,16 @@ export function showEmbeddedPortal(params: {
   y: number;
   width: number;
   height: number;
+  mode?: "login" | "web";
 }): Promise<void> {
-  return invoke<void>("show_embedded_portal", params);
+  return invoke<void>("show_embedded_portal", {
+    portal: params.portal,
+    x: params.x,
+    y: params.y,
+    width: params.width,
+    height: params.height,
+    mode: params.mode ?? null,
+  });
 }
 
 export function hideEmbeddedPortals(): Promise<void> {

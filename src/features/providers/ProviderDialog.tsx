@@ -16,6 +16,7 @@ type ProviderDialogProps = {
   onClose: () => void;
   onConnected: (provider: ProviderRecord) => void;
   onPortalOpened?: (provider: ProviderRecord) => void;
+  onRequestPortalLogin?: (portal: CloudPortalKind) => void;
 };
 
 type WebDavPreset = {
@@ -57,7 +58,13 @@ const WEBDAV_PRESETS: WebDavPreset[] = [
   },
 ];
 
-export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: ProviderDialogProps) {
+export function ProviderDialog({
+  open,
+  onClose,
+  onConnected,
+  onPortalOpened,
+  onRequestPortalLogin,
+}: ProviderDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
   const [selected, setSelected] = useState<ProviderType>("webdav");
@@ -130,6 +137,11 @@ export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: P
 
   async function handleOpenPortal(portal: CloudPortalKind) {
     setError(null);
+    if (onRequestPortalLogin) {
+      onRequestPortalLogin(portal);
+      onClose();
+      return;
+    }
     setBusy(true);
     try {
       const record = await connectCloudPortal(portal);

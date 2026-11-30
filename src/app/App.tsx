@@ -42,6 +42,7 @@ import { TransferCentre } from "../features/transfers/TransferCentre";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import {
   addFavorite,
+  beginPortalLogin,
   cancelTransfer,
   clearCompletedTransfers,
   confirmAppExit,
@@ -160,6 +161,7 @@ export default function App() {
     item: CloudFile | null;
   }>({ open: false, kind: null, item: null });
   const [lastDeletedItems, setLastDeletedItems] = useState<CloudFile[]>([]);
+  const [portalAuthError, setPortalAuthError] = useState<string | null>(null);
   const [promptMode, setPromptMode] = useState<PromptDialogMode>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [closeConfirmCount, setCloseConfirmCount] = useState<number | null>(null);
@@ -237,6 +239,8 @@ export default function App() {
     let unlistenClose: (() => void) | undefined;
     let unlistenNavigate: (() => void) | undefined;
     let unlistenDragDrop: (() => void) | undefined;
+    let unlistenPortalVerified: (() => void) | undefined;
+    let unlistenPortalError: (() => void) | undefined;
 
     void listen<TransferProgressEvent>("transfer://progress", (event) => {
       applyTransferProgress(event.payload);
@@ -273,6 +277,37 @@ export default function App() {
       }
     }).then((fn) => {
       unlistenNavigate = fn;
+    });
+    void listen<{ portal: CloudPortalKind; url: string }>("portal-auth-verified", (event) => {
+      void (async () => {
+        try {
+          await hideEmbeddedPortals().catch(() => {});
+          const record = await connectCloudPortal(event.payload.portal);
+          setPortalAuthError(null);
+          setNotice(null);
+          setProviders((prev) =>
+            prev.some((p) => p.id === record.id)
+              ? prev.map((p) => (p.id === record.id ? record : p))
+              : [...prev, record],
+          );
+          openSection({
+            section: "provider",
+            title: record.displayName,
+            providerId: record.id,
+            folderId: "root",
+            breadcrumbs: [{ id: "root", label: record.displayName }],
+          });
+        } catch (err) {
+          setPortalAuthError(extractErrorMessage(err, "Cloud login verification failed."));
+        }
+      })();
+    }).then((fn) => {
+      unlistenPortalVerified = fn;
+    });
+    void listen<{ portal: CloudPortalKind; message: string }>("portal-auth-error", (event) => {
+      setPortalAuthError(event.payload.message);
+    }).then((fn) => {
+      unlistenPortalError = fn;
     });
 
     const onContextMenuGlobal = (event: MouseEvent) => {
@@ -333,6 +368,8 @@ export default function App() {
       unlistenClose?.();
       unlistenNavigate?.();
       unlistenDragDrop?.();
+      unlistenPortalVerified?.();
+      unlistenPortalError?.();
     };
   }, [applyTransferProgress, applyTransferState, openSection, setTransfers, triggerRefresh]);
 
@@ -494,7 +531,7 @@ export default function App() {
     closeConfirmCount !== null;
 
   useEffect(() => {
-    if (activeTab.section !== "portal" || anyModalOpen) {
+    if ((activeTab.section !== "portal" && activeTab.section !== "portal_login") || anyModalOpen) {
       void hideEmbeddedPortals().catch(() => {});
       return;
     }
@@ -514,6 +551,7 @@ export default function App() {
           y: Math.round(rect.top),
           width: Math.round(rect.width),
           height: Math.round(rect.height),
+          mode: activeTab.section === "portal_login" ? "login" : "web",
         })
           .then(() => setNotice(null))
           .catch((err) => setNotice(extractErrorMessage(err, "Failed to display cloud view.")));
@@ -531,24 +569,45 @@ export default function App() {
     };
   }, [activeTab.section, activeTab.folderId, anyModalOpen]);
 
+  function portalTitleForKind(portal: CloudPortalKind): string {
+    switch (portal) {
+      case "google_drive":
+        return "Google Drive";
+      case "onedrive":
+        return "OneDrive";
+      case "dropbox":
+        return "Dropbox";
+      case "terabox":
+        return "TeraBox";
+    }
+  }
+
   async function handleConnectPortal(portal: CloudPortalKind) {
     setNotice(null);
-    try {
-      const record = await connectCloudPortal(portal);
-      setProviders((prev) =>
-        prev.some((p) => p.id === record.id)
-          ? prev.map((p) => (p.id === record.id ? record : p))
-          : [...prev, record],
-      );
+    setPortalAuthError(null);
+    const existing = providers.find((p) => p.providerType === `portal_${portal}`);
+    if (existing) {
       openSection({
         section: "provider",
-        title: record.displayName,
-        providerId: record.id,
+        title: existing.displayName,
+        providerId: existing.id,
         folderId: "root",
-        breadcrumbs: [{ id: "root", label: record.displayName }],
+        breadcrumbs: [{ id: "root", label: existing.displayName }],
+      });
+      return;
+    }
+    try {
+      await beginPortalLogin(portal);
+      const label = portalTitleForKind(portal);
+      openSection({
+        section: "portal_login",
+        title: `Sign in — ${label}`,
+        providerId: null,
+        folderId: portal,
+        breadcrumbs: [{ id: portal, label: `Sign in to ${label}` }],
       });
     } catch (err) {
-      setNotice(extractErrorMessage(err, "Could not connect cloud portal."));
+      setNotice(extractErrorMessage(err, "Could not open cloud sign-in."));
     }
   }
 
@@ -1569,6 +1628,61 @@ export default function App() {
                   {notice ? <p className="mt-4 text-sm text-danger">{notice}</p> : null}
                 </div>
               </div>
+            ) : activeTab.section === "portal_login" ? (
+              <div className="flex min-h-0 flex-1 flex-col bg-canvas">
+                <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line/70 bg-panel/95 px-4 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-xs text-accent">
+                      <i aria-hidden="true" className="fa-solid fa-lock" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-ink">
+                        Sign in to {portalTitleForKind(activeTab.folderId as CloudPortalKind)} to connect your drive
+                      </div>
+                      <div
+                        className={`truncate text-[11px] ${
+                          portalAuthError ? "text-danger" : "text-muted"
+                        }`}
+                      >
+                        {portalAuthError ??
+                          "Complete login below — your cloud drive will connect and open automatically once signed in."}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      className="rounded-lg border border-line/80 bg-panel-2 px-3 py-1 text-xs text-ink transition-colors hover:border-accent"
+                      onClick={() => void handleConnectPortal(activeTab.folderId as CloudPortalKind)}
+                      type="button"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      className="rounded-lg border border-line/80 bg-panel-2 px-3 py-1 text-xs text-muted transition-colors hover:text-ink"
+                      onClick={() => {
+                        setPortalAuthError(null);
+                        void hideEmbeddedPortals().catch(() => {});
+                        openSection({
+                          section: "home",
+                          title: "Home",
+                          breadcrumbs: [{ id: "home", label: "Home" }],
+                        });
+                      }}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                <div
+                  ref={portalHostRef}
+                  className="flex min-h-0 flex-1 items-center justify-center bg-canvas text-xs text-muted"
+                >
+                  {anyModalOpen
+                    ? "Dialog open…"
+                    : `Opening ${portalTitleForKind(activeTab.folderId as CloudPortalKind)} sign-in…`}
+                </div>
+              </div>
             ) : activeTab.section === "portal" ? (
               <div
                 ref={portalHostRef}
@@ -1810,6 +1924,7 @@ export default function App() {
       <ProviderDialog
         onClose={() => setConnectOpen(false)}
         onConnected={(provider) => setProviders((prev) => [...prev, provider])}
+        onRequestPortalLogin={(portal) => void handleConnectPortal(portal)}
         onPortalOpened={(record) => {
           setProviders((prev) =>
             prev.some((p) => p.id === record.id)

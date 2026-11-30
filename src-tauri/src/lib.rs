@@ -372,6 +372,7 @@ pub fn run() {
             commands::connect_webdav,
             commands::start_oauth_provider,
             commands::connect_dropbox_token,
+            commands::begin_portal_login,
             commands::open_cloud_portal,
             commands::connect_cloud_portal,
             commands::show_embedded_portal,

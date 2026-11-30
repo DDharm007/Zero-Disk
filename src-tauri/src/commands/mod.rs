@@ -1,6 +1,7 @@
 use serde::Serialize;
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl,
+    WebviewWindowBuilder,
 };
 
 use crate::database::repositories::{
@@ -142,6 +143,12 @@ fn portal_mutex() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
+fn verified_portals() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
 fn find_child_webview(app: &AppHandle, label: &str) -> Option<tauri::Webview> {
     app.get_webview(label).or_else(|| {
         app.get_window("main")
@@ -149,39 +156,97 @@ fn find_child_webview(app: &AppHandle, label: &str) -> Option<tauri::Webview> {
     })
 }
 
-fn portal_spec(portal: &str) -> Result<(&'static str, &'static str, &'static str, &'static str), AppError> {
+fn portal_spec(
+    portal: &str,
+) -> Result<(&'static str, &'static str, &'static str, &'static str, &'static str), AppError> {
     match portal {
         "google_drive" => Ok((
             "portal-google-drive",
             "portal_google_drive",
             "Google Drive",
-            "https://drive.google.com",
+            "https://accounts.google.com/ServiceLogin?service=wise&continue=https%3A%2F%2Fdrive.google.com%2Fdrive%2Fmy-drive",
+            "https://drive.google.com/drive/my-drive",
         )),
         "onedrive" => Ok((
             "portal-onedrive",
             "portal_onedrive",
             "OneDrive",
+            "https://onedrive.live.com/login/",
             "https://onedrive.live.com",
         )),
         "dropbox" => Ok((
             "portal-dropbox",
             "portal_dropbox",
             "Dropbox",
+            "https://www.dropbox.com/login?cont=https%3A%2F%2Fwww.dropbox.com%2Fhome",
             "https://www.dropbox.com/home",
         )),
         "terabox" => Ok((
             "portal-terabox",
             "portal_terabox",
             "TeraBox",
-            "https://www.terabox.com/main",
+            "https://www.1024terabox.com/web/login",
+            "https://www.1024terabox.com/main",
         )),
         _ => Err(AppError::Invalid("Unsupported cloud portal.".into())),
     }
 }
 
+pub fn is_portal_authenticated_url(portal: &str, url: &url::Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = url.path().to_ascii_lowercase();
+    match portal {
+        "google_drive" => host == "drive.google.com" && path.starts_with("/drive/"),
+        "onedrive" => {
+            (host.ends_with("onedrive.live.com") || host.ends_with(".sharepoint.com"))
+                && !path.starts_with("/login")
+                && !path.starts_with("/about")
+                && host != "login.live.com"
+                && host != "login.microsoftonline.com"
+        }
+        "dropbox" => {
+            (host == "www.dropbox.com" || host == "dropbox.com")
+                && (path.starts_with("/home")
+                    || path.starts_with("/work")
+                    || path.starts_with("/personal")
+                    || path.starts_with("/files")
+                    || path.starts_with("/photos")
+                    || path.starts_with("/deleted_files"))
+        }
+        "terabox" => {
+            (host.ends_with("1024terabox.com")
+                || host.ends_with("terabox.com")
+                || host.ends_with("terabox.app"))
+                && path.starts_with("/main")
+                && !path.contains("login")
+        }
+        _ => false,
+    }
+}
+
+#[tauri::command]
+pub async fn begin_portal_login(app: AppHandle, portal: String) -> Result<(), AppError> {
+    let _guard = portal_mutex().lock().await;
+    let (label, _, _, _, _) = portal_spec(&portal)?;
+    verified_portals()
+        .lock()
+        .expect("verified portals lock")
+        .remove(&portal);
+    if let Some(existing) = find_child_webview(&app, label) {
+        let _ = existing.close();
+    }
+    if let Some(existing_win) = app.get_webview_window(label) {
+        let _ = existing_win.close();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn open_cloud_portal(app: AppHandle, portal: String) -> Result<(), AppError> {
-    let (label, _, title, raw_url) = portal_spec(&portal)?;
+    let (label, _, title, _, home_url) = portal_spec(&portal)?;
     let window_title = format!("ZeroDisk — {title}");
 
     if let Some(existing) = app.get_webview_window(label) {
@@ -191,7 +256,7 @@ pub async fn open_cloud_portal(app: AppHandle, portal: String) -> Result<(), App
         return Ok(());
     }
 
-    let url = url::Url::parse(raw_url).map_err(|e| AppError::Invalid(e.to_string()))?;
+    let url = url::Url::parse(home_url).map_err(|e| AppError::Invalid(e.to_string()))?;
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title(&window_title)
         .inner_size(1180.0, 740.0)
@@ -207,7 +272,16 @@ pub async fn connect_cloud_portal(
     state: State<'_, AppState>,
     portal: String,
 ) -> Result<ProviderRecord, AppError> {
-    let (_, provider_type, title, _) = portal_spec(&portal)?;
+    let (_, provider_type, title, _, _) = portal_spec(&portal)?;
+    let is_verified = verified_portals()
+        .lock()
+        .expect("verified portals lock")
+        .contains(&portal);
+    if !is_verified {
+        return Err(AppError::Unauthorized(format!(
+            "Please sign in to {title} before connecting this cloud drive."
+        )));
+    }
     let record_id = format!("prov-portal-{portal}");
     let backend = std::sync::Arc::new(
         crate::providers::portal_drive::PortalDriveBackend::new(
@@ -227,6 +301,7 @@ pub async fn connect_cloud_portal(
     if let Some(mut record) = existing {
         record.connection_status = "connected".to_string();
         record.root_identifier = "root".to_string();
+        record.config_json = r#"{"authVerified":true}"#.to_string();
         record.total_bytes = quota.total_bytes.map(|v| v as i64);
         record.used_bytes = quota.used_bytes.map(|v| v as i64);
         record.updated_at = chrono::Utc::now().to_rfc3339();
@@ -242,7 +317,7 @@ pub async fn connect_cloud_portal(
         account_identifier: "Direct Cloud Session".to_string(),
         connection_status: "connected".to_string(),
         root_identifier: "root".to_string(),
-        config_json: "{}".to_string(),
+        config_json: r#"{"authVerified":true}"#.to_string(),
         total_bytes: quota.total_bytes.map(|v| v as i64),
         used_bytes: quota.used_bytes.map(|v| v as i64),
         created_at: now.clone(),
@@ -260,9 +335,15 @@ pub async fn show_embedded_portal(
     y: f64,
     width: f64,
     height: f64,
+    mode: Option<String>,
 ) -> Result<(), AppError> {
     let _guard = portal_mutex().lock().await;
-    let (label, _, _, raw_url) = portal_spec(&portal)?;
+    let (label, _, title, login_url, home_url) = portal_spec(&portal)?;
+    let target_raw = if mode.as_deref() == Some("login") {
+        login_url
+    } else {
+        home_url
+    };
     for other in ALL_PORTAL_LABELS {
         if other != label {
             if let Some(wv) = find_child_webview(&app, other) {
@@ -281,6 +362,25 @@ pub async fn show_embedded_portal(
         let _ = existing.set_size(size);
         let _ = existing.show();
         let _ = existing.set_focus();
+        if mode.as_deref() == Some("login") {
+            if let Ok(curr_url) = existing.url() {
+                if is_portal_authenticated_url(&portal, &curr_url) {
+                    verified_portals()
+                        .lock()
+                        .expect("verified portals lock")
+                        .insert(portal.clone());
+                    if let Some(main_win) = app.get_webview_window("main") {
+                        let _ = main_win.emit(
+                            "portal-auth-verified",
+                            serde_json::json!({
+                                "portal": portal,
+                                "url": curr_url.as_str(),
+                            }),
+                        );
+                    }
+                }
+            }
+        }
         return Ok(());
     }
     if let Some(existing_win) = app.get_webview_window(label) {
@@ -293,12 +393,45 @@ pub async fn show_embedded_portal(
     let main_window = app
         .get_window("main")
         .ok_or_else(|| AppError::Invalid("Main ZeroDisk window not found.".into()))?;
-    let url = url::Url::parse(raw_url).map_err(|e| AppError::Invalid(e.to_string()))?;
-    match main_window.add_child(
-        tauri::webview::WebviewBuilder::new(label, WebviewUrl::External(url)),
-        pos,
-        size,
-    ) {
+    let url = url::Url::parse(target_raw).map_err(|e| AppError::Invalid(e.to_string()))?;
+    let app_handle = app.clone();
+    let portal_key = portal.clone();
+    let portal_title = title.to_string();
+    let builder = tauri::webview::WebviewBuilder::new(label, WebviewUrl::External(url))
+        .on_page_load(move |_wv, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            let loaded = payload.url();
+            if is_portal_authenticated_url(&portal_key, loaded) {
+                verified_portals()
+                    .lock()
+                    .expect("verified portals lock")
+                    .insert(portal_key.clone());
+                if let Some(main_win) = app_handle.get_webview_window("main") {
+                    let _ = main_win.emit(
+                        "portal-auth-verified",
+                        serde_json::json!({
+                            "portal": portal_key,
+                            "url": loaded.as_str(),
+                        }),
+                    );
+                }
+            } else if loaded.scheme() == "chrome-error"
+                || loaded.as_str().starts_with("chrome-error://")
+            {
+                if let Some(main_win) = app_handle.get_webview_window("main") {
+                    let _ = main_win.emit(
+                        "portal-auth-error",
+                        serde_json::json!({
+                            "portal": portal_key,
+                            "message": format!("Could not reach {portal_title}. Check your connection and try again."),
+                        }),
+                    );
+                }
+            }
+        });
+    match main_window.add_child(builder, pos, size) {
         Ok(child) => {
             let _ = child.set_focus();
             Ok(())
@@ -337,9 +470,14 @@ pub async fn disconnect_provider(
     provider_id: String,
 ) -> Result<(), AppError> {
     if let Ok(Some(rec)) = state.db.get_provider(&provider_id) {
-        if rec.provider_type.starts_with("portal_") {
-            if let Ok((label, _, _, _)) = portal_spec(&rec.root_identifier) {
+        if let Some(portal_key) = rec.provider_type.strip_prefix("portal_") {
+            verified_portals()
+                .lock()
+                .expect("verified portals lock")
+                .remove(portal_key);
+            if let Ok((label, _, _, _, _)) = portal_spec(portal_key) {
                 if let Some(wv) = find_child_webview(&app, label) {
+                    let _ = wv.clear_all_browsing_data();
                     let _ = wv.close();
                 }
             }
@@ -1002,4 +1140,37 @@ pub async fn exec_powershell(
         exit_code: output.status.code().unwrap_or(-1),
         cwd: final_cwd,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_portal_authenticated_url;
+
+    #[test]
+    fn portal_auth_url_detection_rejects_login_and_error_pages() {
+        let err_page = url::Url::parse("chrome-error://chromewebdata/").unwrap();
+        assert!(!is_portal_authenticated_url("terabox", &err_page));
+
+        let g_login = url::Url::parse("https://accounts.google.com/ServiceLogin").unwrap();
+        let g_ok = url::Url::parse("https://drive.google.com/drive/u/0/my-drive").unwrap();
+        assert!(!is_portal_authenticated_url("google_drive", &g_login));
+        assert!(is_portal_authenticated_url("google_drive", &g_ok));
+
+        let o_login = url::Url::parse("https://login.live.com/login.srf").unwrap();
+        let o_about = url::Url::parse("https://onedrive.live.com/login/").unwrap();
+        let o_ok = url::Url::parse("https://onedrive.live.com/?id=root&cid=1234").unwrap();
+        assert!(!is_portal_authenticated_url("onedrive", &o_login));
+        assert!(!is_portal_authenticated_url("onedrive", &o_about));
+        assert!(is_portal_authenticated_url("onedrive", &o_ok));
+
+        let d_login = url::Url::parse("https://www.dropbox.com/login").unwrap();
+        let d_ok = url::Url::parse("https://www.dropbox.com/home").unwrap();
+        assert!(!is_portal_authenticated_url("dropbox", &d_login));
+        assert!(is_portal_authenticated_url("dropbox", &d_ok));
+
+        let t_login = url::Url::parse("https://www.1024terabox.com/web/login").unwrap();
+        let t_ok = url::Url::parse("https://www.1024terabox.com/main").unwrap();
+        assert!(!is_portal_authenticated_url("terabox", &t_login));
+        assert!(is_portal_authenticated_url("terabox", &t_ok));
+    }
 }

@@ -54,38 +54,7 @@ export function TitleBar() {
   }
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line/70 bg-panel-2/95 px-3 backdrop-blur-xl">
-      {/* macOS Traffic Light Window Controls */}
-      <div className="group/tl flex shrink-0 items-center gap-2 pr-1">
-        <button
-          aria-label="Close window"
-          className="inline-flex h-3 w-3 items-center justify-center rounded-full bg-[#FF5F57] text-[8px] font-bold text-black/0 transition-all hover:brightness-110 group-hover/tl:text-black/75"
-          onClick={() => void handleClose()}
-          title="Close"
-          type="button"
-        >
-          ×
-        </button>
-        <button
-          aria-label="Minimize window"
-          className="inline-flex h-3 w-3 items-center justify-center rounded-full bg-[#FEBC2E] text-[9px] font-bold text-black/0 transition-all hover:brightness-110 group-hover/tl:text-black/75"
-          onClick={() => void handleMinimize()}
-          title="Minimize"
-          type="button"
-        >
-          −
-        </button>
-        <button
-          aria-label={maximized ? "Restore window" : "Maximize window"}
-          className="inline-flex h-3 w-3 items-center justify-center rounded-full bg-[#28C840] text-[8px] font-bold text-black/0 transition-all hover:brightness-110 group-hover/tl:text-black/75"
-          onClick={() => void handleToggleMaximize()}
-          title={maximized ? "Restore" : "Maximize"}
-          type="button"
-        >
-          +
-        </button>
-      </div>
-
+    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line/70 bg-panel-2/95 pl-3 backdrop-blur-xl">
       {/* ZeroDisk Minimal Brand */}
       <div
         className="flex h-full shrink-0 items-center gap-2 border-r border-line/60 pr-3"
@@ -158,6 +127,40 @@ export function TitleBar() {
           data-tauri-drag-region
           onDoubleClick={() => void handleToggleMaximize()}
         />
+      </div>
+
+      {/* Windows 11 Window Controls */}
+      <div className="flex h-full shrink-0 items-center">
+        <button
+          aria-label="Minimize window"
+          className="inline-flex h-full w-11 items-center justify-center text-xs text-muted transition-colors hover:bg-panel hover:text-ink"
+          onClick={() => void handleMinimize()}
+          title="Minimize"
+          type="button"
+        >
+          <i aria-hidden="true" className="fa-solid fa-minus text-[11px]" />
+        </button>
+        <button
+          aria-label={maximized ? "Restore window" : "Maximize window"}
+          className="inline-flex h-full w-11 items-center justify-center text-xs text-muted transition-colors hover:bg-panel hover:text-ink"
+          onClick={() => void handleToggleMaximize()}
+          title={maximized ? "Restore Down" : "Maximize"}
+          type="button"
+        >
+          <i
+            aria-hidden="true"
+            className={`fa-regular ${maximized ? "fa-window-restore" : "fa-square"} text-[11px]`}
+          />
+        </button>
+        <button
+          aria-label="Close window"
+          className="inline-flex h-full w-11 items-center justify-center text-xs text-muted transition-colors hover:bg-[#E81123] hover:text-white"
+          onClick={() => void handleClose()}
+          title="Close"
+          type="button"
+        >
+          <i aria-hidden="true" className="fa-solid fa-xmark text-xs" />
+        </button>
       </div>
     </header>
   );

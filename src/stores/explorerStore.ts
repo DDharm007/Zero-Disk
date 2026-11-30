@@ -8,6 +8,7 @@ export type NavSection =
   | "recent"
   | "provider"
   | "portal"
+  | "portal_login"
   | "partition"
   | "trash"
   | "transfers"
