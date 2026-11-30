@@ -17,6 +17,7 @@ use crate::filesystem::service::FilesystemService;
 use crate::providers::dropbox::{DropboxBackend, DropboxConfig};
 use crate::providers::google_drive::{GoogleDriveBackend, GoogleDriveConfig};
 use crate::providers::onedrive::{OneDriveBackend, OneDriveConfig};
+use crate::providers::portal_drive::PortalDriveBackend;
 use crate::providers::webdav::{WebDavBackend, WebDavConfig};
 use crate::security::keyring_store::{SecretStore, StoredCredentials};
 
@@ -104,16 +105,28 @@ impl AuthManager {
         })
     }
 
-    pub fn restore_connected_providers(self: &Arc<Self>) -> Result<(), AppError> {
+    pub fn restore_connected_providers(
+        self: &Arc<Self>,
+        data_dir: &std::path::Path,
+    ) -> Result<(), AppError> {
         let providers = self.db.list_providers()?;
         for record in providers {
             if record.provider_type.starts_with("portal_") {
-                let _ = self.db.update_provider_status_and_quota(
-                    &record.id,
-                    "connected",
-                    None,
-                    None,
-                );
+                if let Ok(backend) = PortalDriveBackend::new(
+                    record.id.clone(),
+                    &record.provider_type,
+                    data_dir,
+                ) {
+                    let backend = Arc::new(backend);
+                    let quota = backend.quota_snapshot();
+                    self.fs.register_backend(record.id.clone(), backend)?;
+                    let _ = self.db.update_provider_status_and_quota(
+                        &record.id,
+                        "connected",
+                        quota.total_bytes.map(|v| v as i64),
+                        quota.used_bytes.map(|v| v as i64),
+                    );
+                }
                 continue;
             }
             let creds = match self.secrets.get_credentials(&record.id)? {

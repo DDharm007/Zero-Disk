@@ -1,6 +1,7 @@
 pub mod dropbox;
 pub mod google_drive;
 pub mod onedrive;
+pub mod portal_drive;
 pub mod terabox;
 pub mod webdav;
 

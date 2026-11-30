@@ -69,7 +69,7 @@ describe("Windows 11 Cloud Suite & Office/PDF Codecs", () => {
     expect(await loadPdfPageCount(updated.bytes)).toBe(2);
   });
 
-  it("assigns Windows drive letters to native cloud drives and skips portals", () => {
+  it("assigns Windows drive letters to all connected cloud drives", () => {
     const providers: ProviderRecord[] = [
       {
         id: "1",
@@ -96,14 +96,14 @@ describe("Windows 11 Cloud Suite & Office/PDF Codecs", () => {
         providerType: "portal_terabox",
         displayName: "TeraBox",
         accountIdentifier: "direct",
-        rootIdentifier: "terabox",
+        rootIdentifier: "root",
         connectionStatus: "connected",
-        totalBytes: null,
-        usedBytes: null,
+        totalBytes: 100,
+        usedBytes: 0,
       },
     ];
     const mapped = driveLettersForProviders(providers);
-    expect(mapped.map((m) => m.letter)).toEqual(["G", "D"]);
+    expect(mapped.map((m) => m.letter)).toEqual(["G", "D", "T"]);
   });
 
   it("invokes FolderContextMenu actions cleanly", async () => {

@@ -411,7 +411,32 @@ export default function App() {
 
   useEffect(() => {
     void loadExplorerItems(null, false);
+    if (refreshNonce > 0) {
+      void listConnectedProviders().then(setProviders).catch(() => {});
+    }
   }, [loadExplorerItems, refreshNonce]);
+
+  const activeProvider = useMemo(
+    () =>
+      activeTab.providerId
+        ? providers.find((p) => p.id === activeTab.providerId) ?? null
+        : null,
+    [activeTab.providerId, providers],
+  );
+  const activePortalKey = activeProvider?.providerType.startsWith("portal_")
+    ? activeProvider.providerType.replace("portal_", "")
+    : null;
+  const openActiveWebPortal =
+    activeProvider && activePortalKey
+      ? () =>
+          openSection({
+            section: "portal",
+            title: `${activeProvider.displayName} Web`,
+            providerId: activeProvider.id,
+            folderId: activePortalKey,
+            breadcrumbs: [{ id: activePortalKey, label: `${activeProvider.displayName} Web` }],
+          })
+      : undefined;
 
   const providerLabels = useMemo(() => {
     const map: Record<string, string> = {};
@@ -516,11 +541,11 @@ export default function App() {
           : [...prev, record],
       );
       openSection({
-        section: "portal",
+        section: "provider",
         title: record.displayName,
         providerId: record.id,
-        folderId: record.rootIdentifier || portal,
-        breadcrumbs: [{ id: record.rootIdentifier || portal, label: record.displayName }],
+        folderId: "root",
+        breadcrumbs: [{ id: "root", label: record.displayName }],
       });
     } catch (err) {
       setNotice(extractErrorMessage(err, "Could not connect cloud portal."));
@@ -1110,6 +1135,7 @@ export default function App() {
                 onNewFolder={() => setPromptMode({ kind: "new_folder" })}
                 onOpenNotepad={() => setNotepadState({ open: true, item: null })}
                 onOpenPowerShell={openPowerShellTab}
+                onOpenWebPortal={openActiveWebPortal}
                 onPaste={() =>
                   activeTab.providerId &&
                   void executePaste(activeTab.providerId, activeTab.folderId, activeTab.partitionId)
@@ -1175,6 +1201,7 @@ export default function App() {
             activeTab.section === "partition" ||
             activeTab.section === "trash" ? (
               <FileExplorer
+                canWrite={canWriteHere}
                 error={dirError}
                 hasNextPage={nextCursor !== null}
                 items={items}
@@ -1182,6 +1209,7 @@ export default function App() {
                 loadingMore={loadingMore}
                 onBackgroundContextMenu={(x, y) => setFolderMenu({ x, y, open: true })}
                 onContextMenu={(item, x, y) => setContextMenu({ item, x, y, open: true })}
+                onCreateTemplate={(kind) => void handleCreateTemplate(kind)}
                 onDragStartItems={handleDragStartItems}
                 onDropOnFolder={(folder, e) =>
                   handleDropOnTarget(
@@ -1194,8 +1222,11 @@ export default function App() {
                   )
                 }
                 onLoadMore={() => void loadExplorerItems(nextCursor, true)}
+                onNewFolder={() => setPromptMode({ kind: "new_folder" })}
                 onOpenItem={handleOpenItem}
+                onOpenWebPortal={openActiveWebPortal}
                 onRetry={() => void loadExplorerItems(null, false)}
+                onUpload={() => void handleUpload()}
                 providerLabels={providerLabels}
               />
             ) : activeTab.section === "favorites" ? (
@@ -1318,7 +1349,9 @@ export default function App() {
                             const hasQuota = total > 0;
                             const free = hasQuota ? Math.max(0, total - used) : 0;
                             const pct = hasQuota ? Math.min(100, Math.round((used / total) * 100)) : 0;
-                            const isPortal = p.providerType.startsWith("portal_");
+                            const rootId = p.providerType.startsWith("portal_")
+                              ? "root"
+                              : p.rootIdentifier || "root";
                             const letter = driveLetters.get(p.id);
 
                             return (
@@ -1330,13 +1363,13 @@ export default function App() {
                                   className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                                   onClick={() =>
                                     openSection({
-                                      section: isPortal ? "portal" : "provider",
+                                      section: "provider",
                                       title: p.displayName,
                                       providerId: p.id,
-                                      folderId: p.rootIdentifier || "root",
+                                      folderId: rootId,
                                       breadcrumbs: [
                                         {
-                                          id: p.rootIdentifier || "root",
+                                          id: rootId,
                                           label: p.displayName,
                                         },
                                       ],
@@ -1784,11 +1817,11 @@ export default function App() {
               : [...prev, record],
           );
           openSection({
-            section: "portal",
+            section: "provider",
             title: record.displayName,
             providerId: record.id,
-            folderId: record.rootIdentifier || "dropbox",
-            breadcrumbs: [{ id: record.rootIdentifier || "dropbox", label: record.displayName }],
+            folderId: "root",
+            breadcrumbs: [{ id: "root", label: record.displayName }],
           });
         }}
         open={connectOpen}

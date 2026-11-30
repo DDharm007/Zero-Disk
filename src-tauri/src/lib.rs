@@ -233,7 +233,7 @@ pub fn run() {
             let fs = Arc::new(FilesystemService::new(db.clone()));
             let secrets = Arc::new(OsKeyringStore);
             let auth = Arc::new(AuthManager::new(db.clone(), secrets, fs.clone())?);
-            if let Err(err) = auth.restore_connected_providers() {
+            if let Err(err) = auth.restore_connected_providers(&data_dir) {
                 tracing::warn!(error = %err, "failed to restore one or more cloud providers");
             }
             let partitions = Arc::new(PartitionManager::new(db.clone(), fs.clone()));

@@ -25,6 +25,7 @@ type ToolbarProps = {
   onRefresh: () => void;
   onOpenPowerShell?: () => void;
   onOpenNotepad?: () => void;
+  onOpenWebPortal?: () => void;
   onDropOnBreadcrumb?: (folderId: string, e: React.DragEvent) => void;
 };
 
@@ -49,6 +50,7 @@ export function Toolbar({
   onRefresh,
   onOpenPowerShell,
   onOpenNotepad,
+  onOpenWebPortal,
   onDropOnBreadcrumb,
 }: ToolbarProps) {
   const barRef = useRef<HTMLDivElement>(null);
@@ -422,6 +424,18 @@ export function Toolbar({
         >
           <i aria-hidden="true" className="fa-solid fa-terminal text-accent" />
         </button>
+        {onOpenWebPortal ? (
+          <button
+            aria-label="Cloud Web"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line/70 bg-panel-2 px-2 text-xs text-ink transition-colors hover:border-accent"
+            onClick={onOpenWebPortal}
+            title="Open live signed-in cloud web session"
+            type="button"
+          >
+            <i aria-hidden="true" className="fa-solid fa-globe text-[11px] text-accent" />
+            <span className="hidden xl:inline">Web</span>
+          </button>
+        ) : null}
         <button
           aria-label="Properties panel"
           aria-pressed={propertiesOpen}

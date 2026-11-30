@@ -72,8 +72,22 @@ pub fn list_provider_catalog() -> Vec<ProviderCatalogEntry> {
 }
 
 #[tauri::command]
-pub fn list_connected_providers(state: State<AppState>) -> Result<Vec<ProviderRecord>, AppError> {
-    state.db.list_providers()
+pub async fn list_connected_providers(
+    state: State<'_, AppState>,
+) -> Result<Vec<ProviderRecord>, AppError> {
+    let mut records = state.db.list_providers()?;
+    for record in &mut records {
+        if record.provider_type.starts_with("portal_") {
+            if let Ok(backend) = state.fs.get_backend(&record.id) {
+                if let Ok(quota) = backend.get_quota().await {
+                    record.total_bytes = quota.total_bytes.map(|v| v as i64);
+                    record.used_bytes = quota.used_bytes.map(|v| v as i64);
+                    record.root_identifier = "root".to_string();
+                }
+            }
+        }
+    }
+    Ok(records)
 }
 
 #[tauri::command]
@@ -194,29 +208,43 @@ pub async fn connect_cloud_portal(
     portal: String,
 ) -> Result<ProviderRecord, AppError> {
     let (_, provider_type, title, _) = portal_spec(&portal)?;
+    let record_id = format!("prov-portal-{portal}");
+    let backend = std::sync::Arc::new(
+        crate::providers::portal_drive::PortalDriveBackend::new(
+            record_id.clone(),
+            provider_type,
+            &state.data_dir,
+        )?,
+    );
+    let quota = backend.quota_snapshot();
+    state.fs.register_backend(record_id.clone(), backend)?;
+
     let existing = state
         .db
         .list_providers()?
         .into_iter()
-        .find(|p| p.provider_type == provider_type || p.id == format!("prov-portal-{portal}"));
-    if let Some(record) = existing {
-        let _ = state
-            .db
-            .update_provider_status_and_quota(&record.id, "connected", None, None);
+        .find(|p| p.provider_type == provider_type || p.id == record_id);
+    if let Some(mut record) = existing {
+        record.connection_status = "connected".to_string();
+        record.root_identifier = "root".to_string();
+        record.total_bytes = quota.total_bytes.map(|v| v as i64);
+        record.used_bytes = quota.used_bytes.map(|v| v as i64);
+        record.updated_at = chrono::Utc::now().to_rfc3339();
+        state.db.upsert_provider(&record)?;
         return Ok(record);
     }
 
     let now = chrono::Utc::now().to_rfc3339();
     let record = ProviderRecord {
-        id: format!("prov-portal-{portal}"),
+        id: record_id,
         provider_type: provider_type.to_string(),
         display_name: title.to_string(),
         account_identifier: "Direct Cloud Session".to_string(),
         connection_status: "connected".to_string(),
-        root_identifier: portal,
+        root_identifier: "root".to_string(),
         config_json: "{}".to_string(),
-        total_bytes: None,
-        used_bytes: None,
+        total_bytes: quota.total_bytes.map(|v| v as i64),
+        used_bytes: quota.used_bytes.map(|v| v as i64),
         created_at: now.clone(),
         updated_at: now,
     };

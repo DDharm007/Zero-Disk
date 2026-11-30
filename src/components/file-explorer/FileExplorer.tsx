@@ -11,6 +11,7 @@ import {
   friendlyFileType,
   splitFileName,
 } from "../../utils/format";
+import type { NewItemTemplateKind } from "../context-menu/FolderContextMenu";
 
 type FileExplorerProps = {
   items: CloudFile[];
@@ -19,6 +20,7 @@ type FileExplorerProps = {
   hasNextPage: boolean;
   loadingMore: boolean;
   providerLabels: Record<string, string>;
+  canWrite?: boolean;
   onLoadMore: () => void;
   onRetry: () => void;
   onOpenItem: (item: CloudFile) => void;
@@ -26,6 +28,10 @@ type FileExplorerProps = {
   onBackgroundContextMenu?: (x: number, y: number) => void;
   onDragStartItems: (items: CloudFile[], event: DragEvent) => void;
   onDropOnFolder: (folder: CloudFile, event: DragEvent) => void;
+  onNewFolder?: () => void;
+  onCreateTemplate?: (kind: NewItemTemplateKind) => void;
+  onUpload?: () => void;
+  onOpenWebPortal?: () => void;
 };
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -37,6 +43,7 @@ export function FileExplorer({
   hasNextPage,
   loadingMore,
   providerLabels,
+  canWrite,
   onLoadMore,
   onRetry,
   onOpenItem,
@@ -44,6 +51,10 @@ export function FileExplorer({
   onBackgroundContextMenu,
   onDragStartItems,
   onDropOnFolder,
+  onNewFolder,
+  onCreateTemplate,
+  onUpload,
+  onOpenWebPortal,
 }: FileExplorerProps) {
   const activeTab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const toggleSelection = useExplorerStore((s) => s.toggleSelection);
@@ -140,16 +151,74 @@ export function FileExplorer({
   if (sortedItems.length === 0) {
     return (
       <div
-        className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-muted"
+        className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-muted"
         onContextMenu={(e) => {
           if (!onBackgroundContextMenu) return;
           e.preventDefault();
           onBackgroundContextMenu(e.clientX, e.clientY);
         }}
       >
-        <i aria-hidden="true" className="fa-regular fa-folder-open text-2xl text-[#FBBF24]" />
-        <p className="text-sm text-ink">This folder is empty</p>
-        <p className="text-xs">Right-click anywhere or use New above to create folders, PDFs, Docs, Sheets, or Slides.</p>
+        <i aria-hidden="true" className="fa-regular fa-folder-open text-3xl text-[#FBBF24]" />
+        <div>
+          <p className="text-sm font-medium text-ink">This cloud folder is empty</p>
+          <p className="mt-1 text-xs">
+            Create folders, Word/Excel/PowerPoint/PDF files, upload from PC, or right-click anywhere.
+          </p>
+        </div>
+        {canWrite ? (
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            {onNewFolder ? (
+              <button
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-panel px-3 py-1.5 text-xs text-ink transition-colors hover:border-accent"
+                onClick={onNewFolder}
+                type="button"
+              >
+                <i aria-hidden="true" className="fa-solid fa-folder-plus text-[#FBBF24]" />
+                <span>New Folder</span>
+              </button>
+            ) : null}
+            {onUpload ? (
+              <button
+                className="inline-flex items-center gap-1.5 rounded-lg border border-accent bg-accent px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                onClick={onUpload}
+                type="button"
+              >
+                <i aria-hidden="true" className="fa-solid fa-cloud-arrow-up" />
+                <span>Upload Files</span>
+              </button>
+            ) : null}
+            {onCreateTemplate ? (
+              <>
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-panel px-3 py-1.5 text-xs text-ink transition-colors hover:border-accent"
+                  onClick={() => onCreateTemplate("pdf")}
+                  type="button"
+                >
+                  <i aria-hidden="true" className="fa-solid fa-file-pdf text-[#EF4444]" />
+                  <span>New PDF</span>
+                </button>
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-panel px-3 py-1.5 text-xs text-ink transition-colors hover:border-accent"
+                  onClick={() => onCreateTemplate("docx")}
+                  type="button"
+                >
+                  <i aria-hidden="true" className="fa-solid fa-file-word text-[#3B82F6]" />
+                  <span>New Doc</span>
+                </button>
+              </>
+            ) : null}
+            {onOpenWebPortal ? (
+              <button
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-panel px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent hover:text-ink"
+                onClick={onOpenWebPortal}
+                type="button"
+              >
+                <i aria-hidden="true" className="fa-solid fa-globe text-accent" />
+                <span>Open Cloud Web</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   }

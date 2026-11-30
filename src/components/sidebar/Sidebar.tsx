@@ -107,53 +107,51 @@ export function Sidebar({
           ) : (
             <ul className="space-y-0.5">
               {providers.map((p) => {
-                const isPortal = p.providerType.startsWith("portal_");
-                const expanded = !isPortal && (expandedProviders[p.id] ?? true);
+                const expanded = expandedProviders[p.id] ?? true;
                 const isProviderActive =
                   (activeTab?.section === "provider" || activeTab?.section === "portal") &&
                   activeTab.providerId === p.id;
+                const pt = String(p.providerType);
+                const rootId = pt.startsWith("portal_") ? "root" : p.rootIdentifier || "root";
                 const rootLabel =
-                  p.providerType === "google_drive"
+                  pt === "google_drive" || pt === "portal_google_drive"
                     ? "My Drive"
-                    : p.providerType === "onedrive"
+                    : pt === "onedrive" || pt === "portal_onedrive"
                       ? "My Files"
-                      : "Remote Root";
+                      : pt === "dropbox" || pt === "portal_dropbox"
+                        ? "All Files"
+                        : "Remote Root";
 
                 return (
                   <li key={p.id}>
                     <div className="flex items-center">
-                      {!isPortal ? (
-                        <button
-                          aria-expanded={expanded}
-                          aria-label={`Toggle ${p.displayName}`}
-                          className="px-1.5 py-1 text-[10px] text-muted hover:text-ink"
-                          onClick={() =>
-                            setExpandedProviders((prev) => ({ ...prev, [p.id]: !expanded }))
-                          }
-                          type="button"
-                        >
-                          <i
-                            aria-hidden="true"
-                            className={`fa-solid ${expanded ? "fa-chevron-down" : "fa-chevron-right"}`}
-                          />
-                        </button>
-                      ) : null}
+                      <button
+                        aria-expanded={expanded}
+                        aria-label={`Toggle ${p.displayName}`}
+                        className="px-1.5 py-1 text-[10px] text-muted hover:text-ink"
+                        onClick={() =>
+                          setExpandedProviders((prev) => ({ ...prev, [p.id]: !expanded }))
+                        }
+                        type="button"
+                      >
+                        <i
+                          aria-hidden="true"
+                          className={`fa-solid ${expanded ? "fa-chevron-down" : "fa-chevron-right"}`}
+                        />
+                      </button>
                       <button
                         className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                          isProviderActive &&
-                          (isPortal || activeTab?.folderId === (p.rootIdentifier || "root"))
+                          isProviderActive && activeTab?.folderId === rootId
                             ? "bg-accent/15 font-medium text-ink"
                             : "text-ink hover:bg-panel/60"
                         }`}
                         onClick={() =>
                           openSection({
-                            section: isPortal ? "portal" : "provider",
+                            section: "provider",
                             title: p.displayName,
                             providerId: p.id,
-                            folderId: p.rootIdentifier || "root",
-                            breadcrumbs: [
-                              { id: p.rootIdentifier || "root", label: p.displayName },
-                            ],
+                            folderId: rootId,
+                            breadcrumbs: [{ id: rootId, label: p.displayName }],
                           })
                         }
                         onDragOver={(e) => {
@@ -163,7 +161,7 @@ export function Sidebar({
                           onDropOnTarget?.(
                             {
                               providerId: p.id,
-                              folderId: p.rootIdentifier || "root",
+                              folderId: rootId,
                               partitionId: null,
                             },
                             e,
@@ -192,17 +190,16 @@ export function Sidebar({
                         <li>
                           <button
                             className={navCls(
-                              isProviderActive &&
-                                activeTab?.folderId === (p.rootIdentifier || "root"),
+                              isProviderActive && activeTab?.folderId === rootId,
                             )}
                             onClick={() =>
                               openSection({
                                 section: "provider",
                                 title: rootLabel,
                                 providerId: p.id,
-                                folderId: p.rootIdentifier || "root",
+                                folderId: rootId,
                                 breadcrumbs: [
-                                  { id: p.rootIdentifier || "root", label: `${p.displayName} / ${rootLabel}` },
+                                  { id: rootId, label: `${p.displayName} / ${rootLabel}` },
                                 ],
                               })
                             }
@@ -390,11 +387,15 @@ export function Sidebar({
               </span>
             ) : null}
           </button>
-          {providers.some((p) => p.providerType === "google_drive") ? (
+          {providers.some(
+            (p) => p.providerType === "google_drive" || p.providerType.startsWith("portal_"),
+          ) ? (
             <button
               className={navCls(activeTab?.section === "trash")}
               onClick={() => {
-                const firstTrashProvider = providers.find((p) => p.providerType === "google_drive");
+                const firstTrashProvider = providers.find(
+                  (p) => p.providerType === "google_drive" || p.providerType.startsWith("portal_"),
+                );
                 openSection({
                   section: "trash",
                   title: "Trash",
