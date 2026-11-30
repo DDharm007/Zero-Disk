@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   connectCloudPortal,
+  connectDropboxToken,
   connectWebdav,
   extractErrorMessage,
   listProviderCatalog,
@@ -66,6 +67,7 @@ export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: P
   const [displayName, setDisplayName] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const [dropboxToken, setDropboxToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,14 +105,20 @@ export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: P
               password,
               displayName: displayName || null,
             })
-          : await startOAuthProvider({
-              providerType: selected,
-              clientId: clientId || null,
-              clientSecret: clientSecret || null,
-              displayName: displayName || null,
-            });
+          : selected === "dropbox" && dropboxToken.trim().length > 0
+            ? await connectDropboxToken({
+                accessToken: dropboxToken.trim(),
+                displayName: displayName || null,
+              })
+            : await startOAuthProvider({
+                providerType: selected,
+                clientId: clientId || null,
+                clientSecret: clientSecret || null,
+                displayName: displayName || null,
+              });
       setPassword("");
       setClientSecret("");
+      setDropboxToken("");
       onConnected(record);
       onClose();
     } catch (err) {
@@ -144,9 +152,11 @@ export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: P
       ? "google_drive"
       : selected === "onedrive"
         ? "onedrive"
-        : selected === "terabox"
-          ? "terabox"
-          : null;
+        : selected === "dropbox"
+          ? "dropbox"
+          : selected === "terabox"
+            ? "terabox"
+            : null;
 
   return (
     <dialog
@@ -245,7 +255,15 @@ export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: P
             onClick={() => void handleOpenPortal(portalKind)}
             type="button"
           >
-            Open {selected === "google_drive" ? "Google Drive" : selected === "onedrive" ? "OneDrive" : "TeraBox"} Desktop Window
+            Open{" "}
+            {selected === "google_drive"
+              ? "Google Drive"
+              : selected === "onedrive"
+                ? "OneDrive"
+                : selected === "dropbox"
+                  ? "Dropbox"
+                  : "TeraBox"}{" "}
+            Desktop Window
           </button>
         </div>
       ) : null}
@@ -333,9 +351,21 @@ export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: P
           ) : (
             <details className="border border-line bg-panel-2 p-2.5 text-xs">
               <summary className="cursor-pointer font-medium text-muted hover:text-ink">
-                Advanced: Link Unified Explorer via Custom OAuth App (Optional)
+                Advanced: Mount as Native Cloud Drive (VFS Folder + Editor Sync)
               </summary>
               <div className="mt-2.5 space-y-2.5">
+                {selected === "dropbox" ? (
+                  <label className="block text-xs text-muted">
+                    Dropbox Access Token (mounts native Dropbox (D:) drive)
+                    <input
+                      className="mt-1 w-full border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                      onChange={(e) => setDropboxToken(e.target.value)}
+                      placeholder="Paste Dropbox access token"
+                      type="password"
+                      value={dropboxToken}
+                    />
+                  </label>
+                ) : null}
                 <label className="block text-xs text-muted">
                   OAuth Client ID
                   <input

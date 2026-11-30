@@ -85,8 +85,135 @@ fn save_window_geometry(window: &tauri::Window, data_dir: &std::path::Path) {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod win32_taskbar {
+    use std::ffi::c_void;
+
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    const IMAGE_ICON: u32 = 1;
+    const LR_SHARED: u32 = 0x8000;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+    const GCLP_HICON: i32 = -14;
+    const GCLP_HICONSM: i32 = -34;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> *mut c_void;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowLongPtrW(hwnd: *mut c_void, n_index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut c_void, n_index: i32, dw_new_long: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            hwnd_insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+        fn LoadImageW(
+            h_inst: *mut c_void,
+            name: *const u16,
+            r#type: u32,
+            cx: i32,
+            cy: i32,
+            fu_load: u32,
+        ) -> *mut c_void;
+        fn SendMessageW(
+            hwnd: *mut c_void,
+            msg: u32,
+            w_param: usize,
+            l_param: isize,
+        ) -> isize;
+        fn SetClassLongPtrW(hwnd: *mut c_void, n_index: i32, dw_new_long: isize) -> usize;
+    }
+
+    pub fn set_app_id() {
+        let wide: Vec<u16> = "com.zerodisk.app\0".encode_utf16().collect();
+        unsafe {
+            let _ = SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
+        }
+    }
+
+    pub fn enforce_taskbar_button_and_icon(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        let hwnd_ptr = hwnd as *mut c_void;
+        unsafe {
+            let ex_style = GetWindowLongPtrW(hwnd_ptr, GWL_EXSTYLE);
+            let next_ex_style = (ex_style | WS_EX_APPWINDOW) & !WS_EX_TOOLWINDOW;
+            if next_ex_style != ex_style {
+                let _ = SetWindowLongPtrW(hwnd_ptr, GWL_EXSTYLE, next_ex_style);
+            }
+            let _ = SetWindowPos(
+                hwnd_ptr,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+
+            let hinst = GetModuleHandleW(std::ptr::null());
+            if !hinst.is_null() {
+                for res_id in [32512usize, 1usize] {
+                    let big = LoadImageW(
+                        hinst,
+                        res_id as *const u16,
+                        IMAGE_ICON,
+                        256,
+                        256,
+                        LR_SHARED,
+                    );
+                    let small = LoadImageW(
+                        hinst,
+                        res_id as *const u16,
+                        IMAGE_ICON,
+                        32,
+                        32,
+                        LR_SHARED,
+                    );
+                    if !big.is_null() {
+                        let _ = SendMessageW(hwnd_ptr, WM_SETICON, ICON_BIG, big as isize);
+                        let _ = SetClassLongPtrW(hwnd_ptr, GCLP_HICON, big as isize);
+                    }
+                    if !small.is_null() {
+                        let _ = SendMessageW(hwnd_ptr, WM_SETICON, ICON_SMALL, small as isize);
+                        let _ = SetClassLongPtrW(hwnd_ptr, GCLP_HICONSM, small as isize);
+                    }
+                    if !big.is_null() || !small.is_null() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    win32_taskbar::set_app_id();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -117,9 +244,15 @@ pub fn run() {
                 Some(app.handle().clone()),
             ));
             tracing::info!(terminal_id = %loaded.terminal_id, "installation identity ready");
+            let app_icon = Some(tauri::include_image!("icons/128x128.png").to_owned());
             if let Some(main_win) = app.get_webview_window("main") {
-                if let Some(icon) = app.default_window_icon().cloned() {
+                let _ = main_win.set_skip_taskbar(false);
+                if let Some(icon) = app_icon.clone().or_else(|| app.default_window_icon().cloned()) {
                     let _ = main_win.set_icon(icon);
+                }
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = main_win.hwnd() {
+                    win32_taskbar::enforce_taskbar_button_and_icon(hwnd.0 as isize);
                 }
                 if let Some(geom) = load_window_geometry(&data_dir) {
                     let _ = main_win.set_size(Size::Physical(PhysicalSize::new(geom.width, geom.height)));
@@ -193,7 +326,7 @@ pub fn run() {
                         }
                     }
                 });
-            if let Some(icon) = app.default_window_icon().cloned() {
+            if let Some(icon) = app_icon.or_else(|| app.default_window_icon().cloned()) {
                 tray_builder = tray_builder.icon(icon);
             }
             let _tray = tray_builder.build(app)?;
@@ -238,6 +371,7 @@ pub fn run() {
             commands::list_connected_providers,
             commands::connect_webdav,
             commands::start_oauth_provider,
+            commands::connect_dropbox_token,
             commands::open_cloud_portal,
             commands::connect_cloud_portal,
             commands::show_embedded_portal,
@@ -272,6 +406,9 @@ pub fn run() {
             commands::vfs_search,
             commands::vfs_global_search,
             commands::vfs_read_preview,
+            commands::vfs_read_file_bytes,
+            commands::vfs_write_file_bytes,
+            commands::exec_powershell,
             commands::list_favorites,
             commands::add_favorite,
             commands::remove_favorite,

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum ProviderType {
     GoogleDrive,
     OneDrive,
+    Dropbox,
     Webdav,
     Terabox,
 }
@@ -15,6 +16,7 @@ impl ProviderType {
         match self {
             Self::GoogleDrive => "google_drive",
             Self::OneDrive => "onedrive",
+            Self::Dropbox => "dropbox",
             Self::Webdav => "webdav",
             Self::Terabox => "terabox",
         }

@@ -11,6 +11,7 @@ type SidebarProps = {
   onOpenConnect: () => void;
   onOpenNewPartition: () => void;
   onEditPartition: (partition: PartitionView) => void;
+  onOpenNotepad?: () => void;
   onDropOnTarget?: (target: {
     providerId: string;
     folderId: string;
@@ -25,6 +26,7 @@ export function Sidebar({
   onOpenConnect,
   onOpenNewPartition,
   onEditPartition,
+  onOpenNotepad,
   onDropOnTarget,
 }: SidebarProps) {
   const activeTab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
@@ -33,15 +35,15 @@ export function Sidebar({
   const [partitionsOpen, setPartitionsOpen] = useState(true);
 
   const navCls = (active: boolean) =>
-    `flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+    `flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
       active
-        ? "bg-accent/15 font-medium text-ink"
-        : "text-muted hover:bg-panel/70 hover:text-ink"
+        ? "bg-accent/18 font-medium text-ink"
+        : "text-muted hover:bg-panel/60 hover:text-ink"
     }`;
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel-2">
-      <nav aria-label="Primary navigation" className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
+    <aside className="flex w-56 shrink-0 flex-col border-r border-line/70 bg-panel-2/90 backdrop-blur-xl">
+      <nav aria-label="Primary navigation" className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
         <div className="space-y-0.5">
           <button
             className={navCls(activeTab?.section === "home")}
@@ -383,7 +385,7 @@ export function Sidebar({
             <i aria-hidden="true" className="fa-solid fa-right-left w-4 text-center text-[11px]" />
             <span className="flex-1">Transfers</span>
             {activeTransfersCount > 0 ? (
-              <span className="bg-accent px-1.5 py-0.5 text-[10px] text-white">
+              <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-medium text-white">
                 {activeTransfersCount}
               </span>
             ) : null}
@@ -404,6 +406,30 @@ export function Sidebar({
             >
               <i aria-hidden="true" className="fa-regular fa-trash-can w-4 text-center text-[11px]" />
               <span>Trash</span>
+            </button>
+          ) : null}
+          <button
+            className={navCls(activeTab?.section === "powershell")}
+            onClick={() =>
+              openSection({
+                section: "powershell",
+                title: "PowerShell",
+                breadcrumbs: [{ id: "powershell", label: "Windows PowerShell" }],
+              })
+            }
+            type="button"
+          >
+            <i aria-hidden="true" className="fa-solid fa-terminal w-4 text-center text-[11px] text-accent" />
+            <span>PowerShell</span>
+          </button>
+          {onOpenNotepad ? (
+            <button
+              className={navCls(false)}
+              onClick={onOpenNotepad}
+              type="button"
+            >
+              <i aria-hidden="true" className="fa-regular fa-note-sticky w-4 text-center text-[11px] text-accent" />
+              <span>Cloud Notepad</span>
             </button>
           ) : null}
           <button

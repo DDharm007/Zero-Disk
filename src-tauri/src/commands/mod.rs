@@ -104,6 +104,18 @@ pub async fn start_oauth_provider(
         .await
 }
 
+#[tauri::command]
+pub async fn connect_dropbox_token(
+    state: State<'_, AppState>,
+    access_token: String,
+    display_name: Option<String>,
+) -> Result<ProviderRecord, AppError> {
+    state
+        .auth
+        .connect_dropbox_token(access_token, display_name)
+        .await
+}
+
 const ALL_PORTAL_LABELS: [&str; 4] = [
     "portal-google-drive",
     "portal-onedrive",
@@ -837,4 +849,129 @@ pub async fn vfs_read_preview(
             export_mime.as_deref(),
         )
         .await
+}
+
+#[tauri::command]
+pub async fn vfs_read_file_bytes(
+    state: State<'_, AppState>,
+    provider_id: String,
+    item_id: String,
+    partition_id: Option<String>,
+) -> Result<PreviewPayload, AppError> {
+    let provider_id = validate_resource_id(&provider_id, "providerId")?;
+    let item_id = validate_resource_id(&item_id, "itemId")?;
+    state
+        .fs
+        .read_file_bytes(&provider_id, &item_id, partition_id.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn vfs_write_file_bytes(
+    state: State<'_, AppState>,
+    provider_id: String,
+    parent_id: String,
+    existing_item_id: Option<String>,
+    name: String,
+    mime_type: String,
+    data_base64: String,
+    partition_id: Option<String>,
+) -> Result<CloudFile, AppError> {
+    use base64::Engine;
+    let provider_id = validate_resource_id(&provider_id, "providerId")?;
+    let parent_id = validate_resource_id(&parent_id, "parentId")?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|e| AppError::Invalid(format!("Invalid file data encoding: {e}")))?;
+    state
+        .fs
+        .write_file_bytes(
+            &provider_id,
+            &parent_id,
+            existing_item_id.as_deref(),
+            &name,
+            &mime_type,
+            bytes::Bytes::from(decoded),
+            partition_id.as_deref(),
+        )
+        .await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerShellResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+    pub cwd: String,
+}
+
+#[tauri::command]
+pub async fn exec_powershell(
+    command: String,
+    cwd: Option<String>,
+) -> Result<PowerShellResult, AppError> {
+    let resolved_cwd = cwd
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir())
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_dir())
+        })
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
+
+    let marker = "__ZDCWD__";
+    let script = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; {command}; Write-Output ('{marker}' + (Get-Location).Path)"
+    );
+
+    let cwd_clone = resolved_cwd.clone();
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        tokio::task::spawn_blocking(move || {
+            let mut cmd = std::process::Command::new(if cfg!(target_os = "windows") {
+                "powershell.exe"
+            } else {
+                "pwsh"
+            });
+            cmd.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ])
+            .current_dir(&cwd_clone);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.output()
+        }),
+    )
+    .await
+    .map_err(|_| AppError::Network("PowerShell command timed out after 60 seconds.".into()))?
+    .map_err(|e| AppError::Invalid(format!("PowerShell worker failed: {e}")))?
+    .map_err(|e| AppError::Invalid(format!("Failed to launch PowerShell: {e}")))?;
+
+    let raw_out = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+    let stderr = String::from_utf8_lossy(&output.stderr).trim_end().to_string();
+    let mut final_cwd = resolved_cwd.to_string_lossy().to_string();
+    let mut lines: Vec<&str> = raw_out.split('\n').collect();
+    if let Some(pos) = lines.iter().rposition(|l| l.starts_with(marker)) {
+        final_cwd = lines[pos].trim_start_matches(marker).trim().to_string();
+        lines.remove(pos);
+    }
+    let stdout = lines.join("\n").trim_end().to_string();
+
+    Ok(PowerShellResult {
+        stdout,
+        stderr,
+        exit_code: output.status.code().unwrap_or(-1),
+        cwd: final_cwd,
+    })
 }

@@ -1,4 +1,4 @@
-export type ProviderType = "google_drive" | "onedrive" | "webdav" | "terabox";
+export type ProviderType = "google_drive" | "onedrive" | "dropbox" | "webdav" | "terabox";
 
 export type ExportFormat = {
   mimeType: string;

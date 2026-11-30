@@ -11,6 +11,7 @@ export type NavSection =
   | "partition"
   | "trash"
   | "transfers"
+  | "powershell"
   | "settings";
 
 export type BreadcrumbSegment = {

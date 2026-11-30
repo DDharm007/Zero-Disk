@@ -1,3 +1,4 @@
+pub mod dropbox;
 pub mod google_drive;
 pub mod onedrive;
 pub mod terabox;
@@ -31,6 +32,14 @@ pub fn provider_catalog() -> Vec<ProviderCatalogEntry> {
             auth_kind: "oauth2_pkce".into(),
             available: true,
             status_note: "Official Microsoft Graph v1.0 (My Files, Shared, resumable sessions)."
+                .into(),
+        },
+        ProviderCatalogEntry {
+            provider_type: "dropbox".into(),
+            display_name: "Dropbox".into(),
+            auth_kind: "oauth2_pkce".into(),
+            available: true,
+            status_note: "Mount Dropbox as a native drive with folder creation, uploads, and editing."
                 .into(),
         },
         ProviderCatalogEntry {

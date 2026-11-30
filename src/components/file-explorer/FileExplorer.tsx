@@ -3,7 +3,14 @@ import { useMemo, useRef, useState, type DragEvent, type MouseEvent } from "reac
 import { useExplorerStore } from "../../stores/explorerStore";
 import type { CloudFile } from "../../types/filesystem";
 import type { SortField, ViewMode } from "../../types/settings";
-import { fileIconClass, formatBytes, formatDate, splitFileName } from "../../utils/format";
+import {
+  fileIconClass,
+  formatBytes,
+  formatDate,
+  formatWinSizeKb,
+  friendlyFileType,
+  splitFileName,
+} from "../../utils/format";
 
 type FileExplorerProps = {
   items: CloudFile[];
@@ -16,6 +23,7 @@ type FileExplorerProps = {
   onRetry: () => void;
   onOpenItem: (item: CloudFile) => void;
   onContextMenu: (item: CloudFile, x: number, y: number) => void;
+  onBackgroundContextMenu?: (x: number, y: number) => void;
   onDragStartItems: (items: CloudFile[], event: DragEvent) => void;
   onDropOnFolder: (folder: CloudFile, event: DragEvent) => void;
 };
@@ -33,6 +41,7 @@ export function FileExplorer({
   onRetry,
   onOpenItem,
   onContextMenu,
+  onBackgroundContextMenu,
   onDragStartItems,
   onDropOnFolder,
 }: FileExplorerProps) {
@@ -130,10 +139,17 @@ export function FileExplorer({
 
   if (sortedItems.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-muted">
-        <i aria-hidden="true" className="fa-regular fa-folder-open text-2xl" />
+      <div
+        className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-muted"
+        onContextMenu={(e) => {
+          if (!onBackgroundContextMenu) return;
+          e.preventDefault();
+          onBackgroundContextMenu(e.clientX, e.clientY);
+        }}
+      >
+        <i aria-hidden="true" className="fa-regular fa-folder-open text-2xl text-[#FBBF24]" />
         <p className="text-sm text-ink">This folder is empty</p>
-        <p className="text-xs">Upload files or create a new folder to get started.</p>
+        <p className="text-xs">Right-click anywhere or use New above to create folders, PDFs, Docs, Sheets, or Slides.</p>
       </div>
     );
   }
@@ -144,7 +160,17 @@ export function FileExplorer({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      onContextMenu={(e) => {
+        if (!onBackgroundContextMenu) return;
+        const target = e.target as HTMLElement;
+        if (!target.closest("[data-explorer-item]")) {
+          e.preventDefault();
+          onBackgroundContextMenu(e.clientX, e.clientY);
+        }
+      }}
+    >
       <p className="sr-only" role="status">
         {sortStatusText}
       </p>
@@ -159,9 +185,9 @@ export function FileExplorer({
         >
           <table className="w-full table-fixed border-collapse text-left text-xs">
             <caption className="sr-only">Cloud files and folders</caption>
-            <thead className="sticky top-0 z-10 border-b border-line bg-panel text-muted">
+            <thead className="sticky top-0 z-10 border-b border-line/60 bg-panel/95 text-muted backdrop-blur-md">
               <tr>
-                <th aria-sort={ariaSort("name")} className="w-[44%] font-medium" scope="col">
+                <th aria-sort={ariaSort("name")} className="w-[46%] font-medium" scope="col">
                   <button
                     className="flex w-full items-center gap-1.5 px-3 py-2 text-left hover:text-ink"
                     onClick={() => handleSort("name", "Name")}
@@ -176,35 +202,32 @@ export function FileExplorer({
                     ) : null}
                   </button>
                 </th>
-                <th aria-sort={ariaSort("mimeType")} className="w-[16%] font-medium" scope="col">
+                <th aria-sort={ariaSort("modifiedAt")} className="w-[22%] font-medium" scope="col">
                   <button
                     className="flex w-full items-center gap-1.5 px-2 py-2 text-left hover:text-ink"
-                    onClick={() => handleSort("mimeType", "Type")}
+                    onClick={() => handleSort("modifiedAt", "Date Modified")}
                     type="button"
                   >
-                    <span>Type</span>
+                    <span>Date Modified</span>
+                  </button>
+                </th>
+                <th aria-sort={ariaSort("mimeType")} className="w-[20%] font-medium" scope="col">
+                  <button
+                    className="flex w-full items-center gap-1.5 px-2 py-2 text-left hover:text-ink"
+                    onClick={() => handleSort("mimeType", "Kind")}
+                    type="button"
+                  >
+                    <span>Kind</span>
                   </button>
                 </th>
                 <th aria-sort={ariaSort("size")} className="w-[12%] font-medium" scope="col">
                   <button
-                    className="flex w-full items-center gap-1.5 px-2 py-2 text-left hover:text-ink"
+                    className="flex w-full items-center justify-end gap-1.5 px-3 py-2 text-right hover:text-ink"
                     onClick={() => handleSort("size", "Size")}
                     type="button"
                   >
                     <span>Size</span>
                   </button>
-                </th>
-                <th aria-sort={ariaSort("modifiedAt")} className="w-[14%] font-medium" scope="col">
-                  <button
-                    className="flex w-full items-center gap-1.5 px-2 py-2 text-left hover:text-ink"
-                    onClick={() => handleSort("modifiedAt", "Modified")}
-                    type="button"
-                  >
-                    <span>Modified</span>
-                  </button>
-                </th>
-                <th className="w-[14%] px-2 py-2 font-medium" scope="col">
-                  Provider
                 </th>
               </tr>
             </thead>
@@ -222,13 +245,15 @@ export function FileExplorer({
                   <tr
                     key={item.id}
                     aria-selected={isSelected}
-                    className={`absolute left-0 flex w-full cursor-default items-center border-b border-line/60 ${
-                      isSelected ? "bg-accent/15 text-ink" : "hover:bg-panel-2"
+                    className={`absolute left-0 flex w-full cursor-default items-center border-b border-line/35 transition-colors ${
+                      isSelected ? "bg-accent/16 text-ink" : "hover:bg-panel-2/70"
                     }`}
+                    data-explorer-item="true"
                     draggable
                     onClick={(e) => handleSelectRow(item, e)}
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       if (!isSelected) toggleSelection(item.id, false);
                       onContextMenu(item, e.clientX, e.clientY);
                     }}
@@ -244,10 +269,11 @@ export function FileExplorer({
                       height: `${vRow.size}px`,
                       transform: `translateY(${vRow.start}px)`,
                     }}
+                    title={`${item.name} · ${providerLabels[item.providerId] ?? item.providerId}`}
                   >
-                    <td className="flex w-[44%] min-w-0 items-center justify-between gap-2 px-3 py-1.5">
+                    <td className="flex w-[46%] min-w-0 items-center justify-between gap-2 px-3 py-1.5">
                       <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <i aria-hidden="true" className={`${fileIconClass(item.mimeType, item.isDirectory)} shrink-0 text-sm`} />
+                        <i aria-hidden="true" className={`${fileIconClass(item.mimeType, item.isDirectory, item.name)} shrink-0 text-sm`} />
                         <span className="flex min-w-0 whitespace-nowrap">
                           <span className="overflow-hidden text-ellipsis">{stem}</span>
                           {ext ? <span className="shrink-0">{ext}</span> : null}
@@ -267,17 +293,14 @@ export function FileExplorer({
                         <i aria-hidden="true" className="fa-solid fa-ellipsis-vertical text-[11px]" />
                       </button>
                     </td>
-                    <td className="w-[16%] truncate px-2 text-muted">
-                      {item.isDirectory ? "Folder" : item.mimeType}
-                    </td>
-                    <td className="w-[12%] truncate px-2 text-muted">
-                      {item.isDirectory ? "—" : formatBytes(item.size)}
-                    </td>
-                    <td className="w-[14%] truncate px-2 text-muted">
+                    <td className="w-[22%] truncate px-2 text-muted">
                       {formatDate(item.modifiedAt)}
                     </td>
-                    <td className="w-[14%] truncate px-2 text-muted">
-                      {providerLabels[item.providerId] ?? item.providerId}
+                    <td className="w-[20%] truncate px-2 text-muted">
+                      {friendlyFileType(item.mimeType, item.name, item.isDirectory)}
+                    </td>
+                    <td className="w-[12%] truncate px-3 text-right text-muted">
+                      {formatWinSizeKb(item.size, item.isDirectory)}
                     </td>
                   </tr>
                 );
@@ -295,15 +318,17 @@ export function FileExplorer({
               return (
                 <div
                   key={item.id}
-                  className={`flex flex-col border p-3 text-xs ${
+                  className={`flex flex-col rounded-xl border p-3 text-xs transition-colors ${
                     isSelected
-                      ? "border-accent bg-accent/15"
-                      : "border-line bg-panel hover:border-muted"
+                      ? "border-accent bg-accent/16"
+                      : "border-line/80 bg-panel hover:border-accent/50"
                   }`}
+                  data-explorer-item="true"
                   draggable
                   onClick={(e) => handleSelectRow(item, e)}
                   onContextMenu={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     if (!isSelected) toggleSelection(item.id, false);
                     onContextMenu(item, e.clientX, e.clientY);
                   }}
@@ -319,7 +344,7 @@ export function FileExplorer({
                   <div className="flex items-start justify-between">
                     <i
                       aria-hidden="true"
-                      className={`${fileIconClass(item.mimeType, item.isDirectory)} text-xl`}
+                      className={`${fileIconClass(item.mimeType, item.isDirectory, item.name)} text-xl`}
                     />
                     <button
                       aria-haspopup="menu"

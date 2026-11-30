@@ -458,6 +458,118 @@ impl FilesystemService {
         })
     }
 
+    pub async fn read_file_bytes(
+        &self,
+        provider_id: &str,
+        item_id: &str,
+        partition_id: Option<&str>,
+    ) -> Result<PreviewPayload, AppError> {
+        let backend = self.get_backend(provider_id)?;
+        if let Some(pid) = partition_id {
+            self.verify_partition_scope(pid, provider_id, item_id, &backend)
+                .await?;
+        }
+        let meta = with_timeout(backend.get_metadata(item_id)).await?;
+        if meta.is_directory {
+            return Err(AppError::Invalid("Cannot read file bytes of a folder.".into()));
+        }
+        if !meta.can_read {
+            return Err(AppError::Forbidden("Item is not readable.".into()));
+        }
+        const MAX_EDITOR_BYTES: usize = 32 * 1024 * 1024;
+        const CHUNK: usize = 4 * 1024 * 1024;
+        let expected_size = meta.size.map(|s| (s as usize).min(MAX_EDITOR_BYTES));
+        let mut all = Vec::new();
+        let mut offset: u64 = 0;
+        loop {
+            let to_read = match expected_size {
+                Some(exp) => {
+                    let rem = exp.saturating_sub(all.len());
+                    if rem == 0 {
+                        break;
+                    }
+                    rem.min(CHUNK)
+                }
+                None => CHUNK.min(MAX_EDITOR_BYTES.saturating_sub(all.len())),
+            };
+            if to_read == 0 {
+                break;
+            }
+            let chunk = with_timeout(backend.read_range(item_id, offset, to_read)).await?;
+            if chunk.is_empty() {
+                break;
+            }
+            offset += chunk.len() as u64;
+            all.extend_from_slice(&chunk);
+            if chunk.len() < to_read && expected_size.is_none() {
+                break;
+            }
+        }
+        let truncated = meta.size.is_some_and(|s| s > MAX_EDITOR_BYTES as u64);
+        Ok(PreviewPayload {
+            mime_type: meta.mime_type.clone(),
+            total_size: meta.size,
+            item: meta,
+            data_base64: base64::engine::general_purpose::STANDARD.encode(&all),
+            truncated,
+            exported_from_workspace: false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn write_file_bytes(
+        &self,
+        provider_id: &str,
+        parent_id: &str,
+        existing_item_id: Option<&str>,
+        name: &str,
+        mime_type: &str,
+        data: bytes::Bytes,
+        partition_id: Option<&str>,
+    ) -> Result<CloudFile, AppError> {
+        let clean_name = validate_item_name(name)?;
+        let backend = self.get_backend(provider_id)?;
+        if let Some(pid) = partition_id {
+            self.ensure_partition_writable(pid)?;
+            self.verify_partition_scope(pid, provider_id, parent_id, &backend)
+                .await?;
+            let byte_delta = data.len() as i64;
+            if byte_delta > 0 {
+                self.db.reserve_partition_quota(pid, byte_delta)?;
+            }
+        }
+
+        let uploaded =
+            with_timeout(backend.upload_simple(parent_id, &clean_name, mime_type, data.clone()))
+                .await;
+        match uploaded {
+            Ok(saved) => {
+                if let Some(pid) = partition_id {
+                    let delta = data.len() as i64;
+                    if delta > 0 {
+                        let _ = self.db.release_partition_quota(pid, delta, delta);
+                    }
+                }
+                if let Some(old_id) = existing_item_id {
+                    if old_id != saved.id {
+                        let _ = with_timeout(backend.delete(old_id, false)).await;
+                    }
+                }
+                self.cache.invalidate_provider(provider_id);
+                Ok(saved)
+            }
+            Err(err) => {
+                if let Some(pid) = partition_id {
+                    let delta = data.len() as i64;
+                    if delta > 0 {
+                        let _ = self.db.release_partition_quota(pid, delta, 0);
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
+
     pub fn ensure_partition_writable(
         &self,
         partition_id: &str,

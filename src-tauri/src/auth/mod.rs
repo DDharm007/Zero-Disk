@@ -14,6 +14,7 @@ use crate::database::repositories::ProviderRecord;
 use crate::errors::AppError;
 use crate::filesystem::model::ProviderType;
 use crate::filesystem::service::FilesystemService;
+use crate::providers::dropbox::{DropboxBackend, DropboxConfig};
 use crate::providers::google_drive::{GoogleDriveBackend, GoogleDriveConfig};
 use crate::providers::onedrive::{OneDriveBackend, OneDriveConfig};
 use crate::providers::webdav::{WebDavBackend, WebDavConfig};
@@ -27,6 +28,9 @@ const GOOGLE_SCOPES: &str = "https://www.googleapis.com/auth/drive https://www.g
 const ONEDRIVE_AUTH_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const ONEDRIVE_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const ONEDRIVE_SCOPES: &str = "offline_access Files.ReadWrite.All User.Read";
+
+const DROPBOX_AUTH_URL: &str = "https://www.dropbox.com/oauth2/authorize";
+const DROPBOX_TOKEN_URL: &str = "https://api.dropboxapi.com/oauth2/token";
 
 #[derive(Debug, Clone)]
 pub struct PkcePair {
@@ -56,7 +60,8 @@ pub fn validate_oauth_authorize_url(url_str: &str) -> Result<Url, AppError> {
         return Err(AppError::Security("OAuth authorization URL must use HTTPS.".into()));
     }
     let host = parsed.host_str().unwrap_or_default();
-    if host != "accounts.google.com" && host != "login.microsoftonline.com" {
+    if host != "accounts.google.com" && host != "login.microsoftonline.com" && host != "www.dropbox.com"
+    {
         return Err(AppError::Security(format!(
             "Untrusted OAuth authorization host '{host}'."
         )));
@@ -139,6 +144,17 @@ impl AuthManager {
                     let cfg: OneDriveConfig =
                         serde_json::from_str(&record.config_json).unwrap_or_default();
                     let backend = Arc::new(OneDriveBackend::new(
+                        record.id.clone(),
+                        cfg,
+                        self.clone(),
+                        self.http.clone(),
+                    ));
+                    self.fs.register_backend(record.id, backend)?;
+                }
+                "dropbox" => {
+                    let cfg: DropboxConfig =
+                        serde_json::from_str(&record.config_json).unwrap_or_default();
+                    let backend = Arc::new(DropboxBackend::new(
                         record.id.clone(),
                         cfg,
                         self.clone(),
@@ -235,6 +251,66 @@ impl AuthManager {
         Ok(record)
     }
 
+    pub async fn connect_dropbox_token(
+        self: &Arc<Self>,
+        access_token: String,
+        display_name_override: Option<String>,
+    ) -> Result<ProviderRecord, AppError> {
+        let token = access_token.trim().to_string();
+        if token.is_empty() {
+            return Err(AppError::Invalid("Dropbox access token cannot be empty.".into()));
+        }
+        let provider_id = format!("prov-{}", uuid::Uuid::new_v4().simple());
+        let creds = StoredCredentials::OAuth {
+            access_token: token,
+            refresh_token: None,
+            expires_at_epoch_secs: None,
+            token_type: "Bearer".into(),
+        };
+        self.secrets.set_credentials(&provider_id, &creds)?;
+
+        let result: Result<ProviderRecord, AppError> = async {
+            let cfg = DropboxConfig::default();
+            let backend = Arc::new(DropboxBackend::new(
+                provider_id.clone(),
+                cfg.clone(),
+                self.clone(),
+                self.http.clone(),
+            ));
+            let profile = backend.fetch_user_email().await?;
+            use crate::filesystem::traits::StorageBackend;
+            let quota = backend.get_quota().await.ok();
+            self.fs.register_backend(provider_id.clone(), backend)?;
+            let now = chrono::Utc::now().to_rfc3339();
+            let record = ProviderRecord {
+                id: provider_id.clone(),
+                provider_type: ProviderType::Dropbox.as_str().to_string(),
+                display_name: display_name_override
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("Dropbox ({profile})")),
+                account_identifier: profile,
+                connection_status: "connected".into(),
+                root_identifier: "root".into(),
+                config_json: serde_json::to_string(&cfg)
+                    .map_err(|e| AppError::Database(e.to_string()))?,
+                total_bytes: quota.as_ref().and_then(|q| q.total_bytes.map(|v| v as i64)),
+                used_bytes: quota.as_ref().and_then(|q| q.used_bytes.map(|v| v as i64)),
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            self.db.upsert_provider(&record)?;
+            Ok(record)
+        }
+        .await;
+
+        if result.is_err() {
+            let _ = self.fs.unregister_backend(&provider_id);
+            let _ = self.secrets.delete_credentials(&provider_id);
+        }
+        result
+    }
+
     pub async fn connect_oauth_interactive(
         self: &Arc<Self>,
         provider_type: ProviderType,
@@ -278,9 +354,23 @@ impl AuthManager {
                     })?,
                 None,
             ),
+            ProviderType::Dropbox => (
+                client_id_override
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| std::env::var("ZERODISK_DROPBOX_CLIENT_ID").ok())
+                    .or_else(|| option_env!("ZERODISK_DROPBOX_CLIENT_ID").map(str::to_string))
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| {
+                        AppError::Invalid(
+                            "Dropbox OAuth App Key not set. Either paste your Dropbox App Key under Advanced or connect with a Dropbox Access Token."
+                                .into(),
+                        )
+                    })?,
+                client_secret_override.filter(|s| !s.trim().is_empty()),
+            ),
             _ => {
                 return Err(AppError::Unsupported(
-                    "OAuth flow is only supported for Google Drive and OneDrive.".into(),
+                    "OAuth flow is only supported for Google Drive, OneDrive, and Dropbox.".into(),
                 ));
             }
         };
@@ -299,6 +389,7 @@ impl AuthManager {
         let mut auth_url = match provider_type {
             ProviderType::GoogleDrive => Url::parse(GOOGLE_AUTH_URL).unwrap(),
             ProviderType::OneDrive => Url::parse(ONEDRIVE_AUTH_URL).unwrap(),
+            ProviderType::Dropbox => Url::parse(DROPBOX_AUTH_URL).unwrap(),
             _ => unreachable!(),
         };
 
@@ -319,6 +410,9 @@ impl AuthManager {
                 ProviderType::OneDrive => {
                     pairs.append_pair("scope", ONEDRIVE_SCOPES);
                 }
+                ProviderType::Dropbox => {
+                    pairs.append_pair("token_access_type", "offline");
+                }
                 _ => {}
             }
         }
@@ -331,6 +425,7 @@ impl AuthManager {
         let token_url = match provider_type {
             ProviderType::GoogleDrive => GOOGLE_TOKEN_URL,
             ProviderType::OneDrive => ONEDRIVE_TOKEN_URL,
+            ProviderType::Dropbox => DROPBOX_TOKEN_URL,
             _ => unreachable!(),
         };
 
@@ -424,6 +519,30 @@ impl AuthManager {
                         (
                             profile.clone(),
                             format!("OneDrive ({profile})"),
+                            serde_json::to_string(&cfg)
+                                .map_err(|e| AppError::Database(e.to_string()))?,
+                            quota.as_ref().and_then(|q| q.total_bytes.map(|v| v as i64)),
+                            quota.as_ref().and_then(|q| q.used_bytes.map(|v| v as i64)),
+                        )
+                    }
+                    ProviderType::Dropbox => {
+                        let cfg = DropboxConfig {
+                            client_id: client_id.trim().to_string(),
+                            client_secret: client_secret.clone(),
+                        };
+                        let backend = Arc::new(DropboxBackend::new(
+                            provider_id.clone(),
+                            cfg.clone(),
+                            self.clone(),
+                            self.http.clone(),
+                        ));
+                        let profile = backend.fetch_user_email().await?;
+                        use crate::filesystem::traits::StorageBackend;
+                        let quota = backend.get_quota().await.ok();
+                        self.fs.register_backend(provider_id.clone(), backend)?;
+                        (
+                            profile.clone(),
+                            format!("Dropbox ({profile})"),
                             serde_json::to_string(&cfg)
                                 .map_err(|e| AppError::Database(e.to_string()))?,
                             quota.as_ref().and_then(|q| q.total_bytes.map(|v| v as i64)),

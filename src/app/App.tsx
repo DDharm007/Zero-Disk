@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Breadcrumbs } from "../components/breadcrumbs/Breadcrumbs";
 import { ContextMenu, type ContextMenuState } from "../components/context-menu/ContextMenu";
+import {
+  FolderContextMenu,
+  type FolderContextMenuState,
+  type NewItemTemplateKind,
+} from "../components/context-menu/FolderContextMenu";
 import {
   ConflictDialog,
   generateKeepBothName,
@@ -15,6 +19,20 @@ import { TitleBar } from "../components/layout/TitleBar";
 import { PreviewDialog } from "../components/preview/PreviewDialog";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import { Toolbar } from "../components/toolbar/Toolbar";
+import { NotepadModal } from "../features/apps/NotepadModal";
+import {
+  detectStudioKind,
+  OfficePdfStudio,
+  type StudioKind,
+} from "../features/apps/OfficePdfStudio";
+import {
+  buildDocxBytes,
+  buildPptxBytes,
+  buildSpreadsheetBytes,
+  createStarterPdfBytes,
+  uint8ToBase64,
+} from "../features/apps/officeCodecs";
+import { driveLettersForProviders, PowerShellView } from "../features/apps/PowerShellView";
 import { FavoritesView, RecentView } from "../features/favorites/FavoritesAndRecentView";
 import { PartitionDetailsDialog } from "../features/partitions/PartitionDetailsDialog";
 import { PartitionWizardDialog } from "../features/partitions/PartitionWizardDialog";
@@ -61,6 +79,7 @@ import {
   vfsRename,
   vfsRestore,
   vfsSearch,
+  vfsWriteFileBytes,
 } from "../services/ipc";
 import { useExplorerStore } from "../stores/explorerStore";
 import { useTransferStore } from "../stores/transferStore";
@@ -96,6 +115,11 @@ export default function App() {
   const searchQuery = useExplorerStore((s) => s.searchQuery);
   const searchScope = useExplorerStore((s) => s.searchScope);
   const setSearchOpen = useExplorerStore((s) => s.setSearchOpen);
+  const viewMode = activeTab.viewMode;
+  const setViewMode = useExplorerStore((s) => s.setViewMode);
+  const sortBy = activeTab.sortBy;
+  const sortDirection = activeTab.sortDirection;
+  const setSort = useExplorerStore((s) => s.setSort);
   const refreshNonce = useExplorerStore((s) => s.refreshNonce);
   const triggerRefresh = useExplorerStore((s) => s.triggerRefresh);
 
@@ -124,7 +148,18 @@ export default function App() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [dirError, setDirError] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
+  const [folderMenu, setFolderMenu] = useState<FolderContextMenuState>(null);
   const [previewItem, setPreviewItem] = useState<CloudFile | null>(null);
+  const [notepadState, setNotepadState] = useState<{ open: boolean; item: CloudFile | null }>({
+    open: false,
+    item: null,
+  });
+  const [studioState, setStudioState] = useState<{
+    open: boolean;
+    kind: StudioKind | null;
+    item: CloudFile | null;
+  }>({ open: false, kind: null, item: null });
+  const [lastDeletedItems, setLastDeletedItems] = useState<CloudFile[]>([]);
   const [promptMode, setPromptMode] = useState<PromptDialogMode>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [closeConfirmCount, setCloseConfirmCount] = useState<number | null>(null);
@@ -428,6 +463,8 @@ export default function App() {
     editingPartition !== null ||
     promptMode !== null ||
     previewItem !== null ||
+    notepadState.open ||
+    studioState.open ||
     conflictPrompt !== null ||
     closeConfirmCount !== null;
 
@@ -630,6 +667,162 @@ export default function App() {
     }
   }
 
+  function isNotepadEditable(name: string, mimeType = ""): boolean {
+    const lower = name.toLowerCase();
+    return (
+      mimeType.startsWith("text/") ||
+      mimeType === "application/json" ||
+      [
+        ".txt",
+        ".md",
+        ".log",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".ps1",
+        ".psm1",
+        ".sh",
+        ".bat",
+        ".cmd",
+        ".xml",
+        ".html",
+        ".css",
+        ".js",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".rs",
+        ".py",
+        ".sql",
+        ".env",
+      ].some((ext) => lower.endsWith(ext))
+    );
+  }
+
+  function openFileInBestApp(item: CloudFile) {
+    const studioKind = detectStudioKind(item.name, item.mimeType);
+    if (studioKind) {
+      setStudioState({ open: true, kind: studioKind, item });
+      return;
+    }
+    if (isNotepadEditable(item.name, item.mimeType)) {
+      setNotepadState({ open: true, item });
+      return;
+    }
+    setPreviewItem(item);
+  }
+
+  function openPowerShellTab() {
+    openSection({
+      section: "powershell",
+      title: "PowerShell",
+      breadcrumbs: [{ id: "powershell", label: "Windows PowerShell" }],
+    });
+  }
+
+  async function handleCreateTemplate(kind: NewItemTemplateKind) {
+    if (kind === "folder") {
+      setPromptMode({ kind: "new_folder" });
+      return;
+    }
+    if (!activeTab.providerId || !canWriteHere) {
+      setNotice("Open a writable cloud drive or folder to create a file.");
+      return;
+    }
+    const existingNames = new Set(items.map((i) => i.name.toLowerCase()));
+    const baseSpec: Record<
+      Exclude<NewItemTemplateKind, "folder">,
+      { base: string; ext: string; mime: string }
+    > = {
+      txt: { base: "New Text Document", ext: ".txt", mime: "text/plain" },
+      docx: {
+        base: "New Document",
+        ext: ".docx",
+        mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      },
+      xlsx: {
+        base: "New Spreadsheet",
+        ext: ".xlsx",
+        mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      },
+      pptx: {
+        base: "New Presentation",
+        ext: ".pptx",
+        mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      },
+      pdf: { base: "New Document", ext: ".pdf", mime: "application/pdf" },
+    };
+    const spec = baseSpec[kind];
+    let fileName = `${spec.base}${spec.ext}`;
+    let counter = 2;
+    while (existingNames.has(fileName.toLowerCase())) {
+      fileName = `${spec.base} (${counter})${spec.ext}`;
+      counter += 1;
+    }
+
+    setBusy(true);
+    setNotice(null);
+    try {
+      let bytes: Uint8Array;
+      if (kind === "txt") {
+        bytes = new TextEncoder().encode("");
+      } else if (kind === "docx") {
+        bytes = await buildDocxBytes("New Document\n\n");
+      } else if (kind === "xlsx") {
+        bytes = buildSpreadsheetBytes({
+          sheetNames: ["Sheet1"],
+          sheets: { Sheet1: [["Column A", "Column B", "Total"], ["Item 1", "10", "=B2"]] },
+        });
+      } else if (kind === "pptx") {
+        bytes = await buildPptxBytes([
+          { title: "New Presentation", body: "Click to edit subtitle or bullet points" },
+        ]);
+      } else {
+        bytes = await createStarterPdfBytes("New ZeroDisk PDF Document");
+      }
+
+      const created = await vfsWriteFileBytes({
+        providerId: activeTab.providerId,
+        parentId: activeTab.folderId,
+        name: fileName,
+        dataBase64: uint8ToBase64(bytes),
+        mimeType: spec.mime,
+        partitionId: activeTab.partitionId,
+      });
+      forceRefreshRef.current = true;
+      triggerRefresh();
+      openFileInBestApp(created);
+    } catch (err) {
+      setNotice(extractErrorMessage(err, `Failed to create ${fileName}.`));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUndoDelete() {
+    if (lastDeletedItems.length === 0) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await Promise.all(
+        lastDeletedItems.map((it) =>
+          vfsRestore({ providerId: it.providerId, itemId: it.id }),
+        ),
+      );
+      setLastDeletedItems([]);
+      setNotice("Restored deleted item(s) to cloud folder.");
+      forceRefreshRef.current = true;
+      triggerRefresh();
+    } catch (err) {
+      setNotice(extractErrorMessage(err, "Undo Delete failed for this provider."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleOpenItem(item: CloudFile) {
     void recordRecentItem({
       providerId: item.providerId,
@@ -645,7 +838,7 @@ export default function App() {
     if (item.isDirectory) {
       openFolder(item.id, item.name);
     } else {
-      setPreviewItem(item);
+      openFileInBestApp(item);
     }
   }
 
@@ -690,7 +883,7 @@ export default function App() {
           breadcrumbs: [{ id: meta.id, label: meta.name }],
         });
       } else {
-        setPreviewItem(meta);
+        openFileInBestApp(meta);
       }
     } catch (err) {
       setNotice(
@@ -790,6 +983,8 @@ export default function App() {
     onNextTab: () => cycleTab(1),
     onPrevTab: () => cycleTab(-1),
     onCloseTab: () => closeTab(activeTab.id),
+    onUndo: () => void handleUndoDelete(),
+    onOpenTerminal: openPowerShellTab,
   });
 
   dropTargetRef.current = {
@@ -860,6 +1055,7 @@ export default function App() {
           onEditPartition={(part) => setEditingPartition(part)}
           onOpenConnect={() => setConnectOpen(true)}
           onOpenNewPartition={() => setWizardOpen(true)}
+          onOpenNotepad={() => setNotepadState({ open: true, item: null })}
           partitions={partitions}
           providers={providers}
         />
@@ -879,6 +1075,7 @@ export default function App() {
                 }
                 canWrite={canWriteHere}
                 hasSelection={selectedItems.length > 0}
+                isExplorerView={isExplorerSection || activeTab.section === "trash" || isGlobalSearchActive}
                 onCopy={() =>
                   setClipboard({
                     mode: "copy",
@@ -886,6 +1083,7 @@ export default function App() {
                     items: selectedItems,
                   })
                 }
+                onCreateTemplate={(kind) => void handleCreateTemplate(kind)}
                 onCut={() =>
                   setClipboard({
                     mode: "cut",
@@ -897,7 +1095,21 @@ export default function App() {
                   setPromptMode({ kind: "delete", itemNames: selectedItems.map((i) => i.name) })
                 }
                 onDownload={() => void handleDownload()}
+                onDropOnBreadcrumb={(folderId, e) => {
+                  if (activeTab.providerId) {
+                    handleDropOnTarget(
+                      {
+                        providerId: activeTab.providerId,
+                        folderId,
+                        partitionId: activeTab.partitionId,
+                      },
+                      e,
+                    );
+                  }
+                }}
                 onNewFolder={() => setPromptMode({ kind: "new_folder" })}
+                onOpenNotepad={() => setNotepadState({ open: true, item: null })}
+                onOpenPowerShell={openPowerShellTab}
                 onPaste={() =>
                   activeTab.providerId &&
                   void executePaste(activeTab.providerId, activeTab.folderId, activeTab.partitionId)
@@ -918,22 +1130,16 @@ export default function App() {
                 onUpload={() => void handleUpload()}
               />
 
-              <div className="flex h-8 shrink-0 items-center justify-between border-b border-line bg-panel-2 px-4">
-                <Breadcrumbs
-                  onDropOnFolder={(folderId, e) => {
-                    if (activeTab.providerId) {
-                      handleDropOnTarget(
-                        {
-                          providerId: activeTab.providerId,
-                          folderId,
-                          partitionId: activeTab.partitionId,
-                        },
-                        e,
-                      );
-                    }
-                  }}
-                />
-                <div className="flex items-center gap-2">
+              {activeTab.section === "trash" || activePartition?.isReadOnly ? (
+                <div className="flex h-8 shrink-0 items-center justify-between border-b border-line bg-panel-2 px-4">
+                  <div className="flex items-center gap-2 text-[11px] text-muted">
+                    {activeTab.section === "trash" ? <span>Recycle Bin / Cloud Trash</span> : null}
+                    {activePartition?.isReadOnly ? (
+                      <span className="rounded border border-line px-2 py-0.5 text-[10px] text-warning">
+                        Read-Only Partition
+                      </span>
+                    ) : null}
+                  </div>
                   {activeTab.section === "trash" && selectedItems.length === 1 && activeTab.providerId ? (
                     <button
                       className="rounded border border-line px-2 py-0.5 text-[11px] hover:border-accent"
@@ -950,13 +1156,8 @@ export default function App() {
                       Restore Selected
                     </button>
                   ) : null}
-                  {activePartition?.isReadOnly ? (
-                    <span className="rounded border border-line px-2 py-0.5 text-[10px] text-warning">
-                      Read-Only Partition
-                    </span>
-                  ) : null}
                 </div>
-              </div>
+              ) : null}
             </>
           ) : null}
 
@@ -979,6 +1180,7 @@ export default function App() {
                 items={items}
                 loading={loadingDir}
                 loadingMore={loadingMore}
+                onBackgroundContextMenu={(x, y) => setFolderMenu({ x, y, open: true })}
                 onContextMenu={(item, x, y) => setContextMenu({ item, x, y, open: true })}
                 onDragStartItems={handleDragStartItems}
                 onDropOnFolder={(folder, e) =>
@@ -1052,10 +1254,16 @@ export default function App() {
                 providerLabels={providerLabels}
                 speeds={transferSpeeds}
               />
+            ) : activeTab.section === "powershell" ? (
+              <PowerShellView
+                onMutated={triggerRefresh}
+                onOpenCloudFile={handleOpenItem}
+                providers={providers}
+              />
             ) : activeTab.section === "home" ? (
               <div className="min-h-0 flex-1 overflow-auto px-10 py-9">
                 <div className="mx-auto max-w-4xl">
-                  <div className="flex flex-wrap items-center justify-between gap-6 rounded-xl border border-line bg-panel p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-6 rounded-2xl border border-line/80 bg-panel p-6">
                     <div className="flex items-center gap-5">
                       <img
                         alt="ZeroDisk"
@@ -1074,7 +1282,7 @@ export default function App() {
                     </div>
                     <div className="flex items-center gap-2.5">
                       <button
-                        className="rounded-lg border border-line bg-panel-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-accent disabled:opacity-45"
+                        className="rounded-lg border border-line bg-panel-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-accent/70 disabled:opacity-45"
                         disabled={providers.length === 0}
                         onClick={() => setWizardOpen(true)}
                         type="button"
@@ -1100,85 +1308,99 @@ export default function App() {
                         <span className="text-xs text-muted">Devices &amp; connected clouds</span>
                       </div>
                       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {providers.map((p) => {
-                          const total = p.totalBytes ?? 0;
-                          const used = p.usedBytes ?? 0;
-                          const hasQuota = total > 0;
-                          const free = hasQuota ? Math.max(0, total - used) : 0;
-                          const pct = hasQuota ? Math.min(100, Math.round((used / total) * 100)) : 0;
-                          const isPortal = p.providerType.startsWith("portal_");
+                        {(() => {
+                          const driveLetters = new Map(
+                            driveLettersForProviders(providers).map((d) => [d.provider.id, d.letter]),
+                          );
+                          return providers.map((p) => {
+                            const total = p.totalBytes ?? 0;
+                            const used = p.usedBytes ?? 0;
+                            const hasQuota = total > 0;
+                            const free = hasQuota ? Math.max(0, total - used) : 0;
+                            const pct = hasQuota ? Math.min(100, Math.round((used / total) * 100)) : 0;
+                            const isPortal = p.providerType.startsWith("portal_");
+                            const letter = driveLetters.get(p.id);
 
-                          return (
-                            <div
-                              key={p.id}
-                              className="group relative flex items-center gap-3.5 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-accent"
-                            >
-                              <button
-                                className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
-                                onClick={() =>
-                                  openSection({
-                                    section: isPortal ? "portal" : "provider",
-                                    title: p.displayName,
-                                    providerId: p.id,
-                                    folderId: p.rootIdentifier || "root",
-                                    breadcrumbs: [
-                                      { id: p.rootIdentifier || "root", label: p.displayName },
-                                    ],
-                                  })
-                                }
-                                type="button"
+                            return (
+                              <div
+                                key={p.id}
+                                className="group relative flex items-center gap-3.5 rounded-2xl border border-line/80 bg-panel p-4 transition-all hover:border-accent/60"
                               >
-                                <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-line bg-panel-2">
-                                  <i
-                                    aria-hidden="true"
-                                    className={`${providerIconClass(p.providerType)} text-xl text-accent`}
-                                  />
-                                  <img
-                                    alt=""
-                                    className="pointer-events-none absolute -top-1.5 -left-1.5 h-5 w-5 rounded-xs object-contain"
-                                    draggable={false}
-                                    src="/zerodisk-logo.png"
-                                  />
-                                </div>
-
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center justify-between gap-2 pr-6">
-                                    <span className="truncate text-sm font-medium text-ink">
-                                      {p.displayName}
-                                    </span>
-                                  </div>
-                                  <div className="mt-1.5 h-3 w-full overflow-hidden rounded-xs border border-line bg-panel-2">
-                                    <div
-                                      className={`h-full transition-all ${
-                                        hasQuota
-                                          ? pct >= 90
-                                            ? "bg-danger"
-                                            : "bg-accent"
-                                          : "bg-accent/55"
-                                      }`}
-                                      style={{ width: hasQuota ? `${pct}%` : "100%" }}
+                                <button
+                                  className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+                                  onClick={() =>
+                                    openSection({
+                                      section: isPortal ? "portal" : "provider",
+                                      title: p.displayName,
+                                      providerId: p.id,
+                                      folderId: p.rootIdentifier || "root",
+                                      breadcrumbs: [
+                                        {
+                                          id: p.rootIdentifier || "root",
+                                          label: p.displayName,
+                                        },
+                                      ],
+                                    })
+                                  }
+                                  type="button"
+                                >
+                                  <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-line/80 bg-panel-2">
+                                    <i
+                                      aria-hidden="true"
+                                      className={`${providerIconClass(p.providerType)} text-xl text-accent`}
+                                    />
+                                    <img
+                                      alt=""
+                                      className="pointer-events-none absolute -top-1.5 -left-1.5 h-5 w-5 rounded-xs object-contain"
+                                      draggable={false}
+                                      src="/zerodisk-logo.png"
                                     />
                                   </div>
-                                  <div className="mt-1 truncate text-[11px] text-muted">
-                                    {hasQuota
-                                      ? `${formatBytes(free)} free of ${formatBytes(total)}`
-                                      : `${p.accountIdentifier} · ${p.connectionStatus}`}
-                                  </div>
-                                </div>
-                              </button>
 
-                              <button
-                                aria-label={`Disconnect ${p.displayName}`}
-                                className="absolute top-3 right-3 rounded p-1 text-xs text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
-                                onClick={() => void onDisconnect(p.id)}
-                                title={`Disconnect ${p.displayName}`}
-                                type="button"
-                              >
-                                <i aria-hidden="true" className="fa-solid fa-xmark" />
-                              </button>
-                            </div>
-                          );
-                        })}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2 pr-6">
+                                      <span className="truncate text-sm font-medium text-ink">
+                                        {p.displayName}
+                                      </span>
+                                      {letter ? (
+                                        <span className="rounded bg-panel-2 px-1.5 py-0.5 text-[10px] text-muted">
+                                          {letter}:
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-panel-2">
+                                      <div
+                                        className={`h-full rounded-full transition-all ${
+                                          hasQuota
+                                            ? pct >= 90
+                                              ? "bg-danger"
+                                              : "bg-accent"
+                                            : "bg-accent/55"
+                                        }`}
+                                        style={{ width: hasQuota ? `${pct}%` : "100%" }}
+                                      />
+                                    </div>
+                                    <div className="mt-1.5 truncate text-[11px] text-muted">
+                                      {hasQuota
+                                        ? `${formatBytes(free)} free of ${formatBytes(total)}`
+                                        : `${p.accountIdentifier} · ${p.connectionStatus}`}
+                                    </div>
+                                  </div>
+                                </button>
+
+                                <button
+                                  aria-label={`Disconnect ${p.displayName}`}
+                                  className="absolute top-3 right-3 rounded p-1 text-xs text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
+                                  onClick={() => void onDisconnect(p.id)}
+                                  title={`Disconnect ${p.displayName}`}
+                                  type="button"
+                                >
+                                  <i aria-hidden="true" className="fa-solid fa-xmark" />
+                                </button>
+                              </div>
+                            );
+                          });
+                        })()}
                       </div>
                     </section>
                   ) : null}
@@ -1200,7 +1422,7 @@ export default function App() {
                           return (
                             <div
                               key={part.id}
-                              className="group relative flex items-center gap-3.5 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-accent"
+                              className="group relative flex items-center gap-3.5 rounded-2xl border border-line/80 bg-panel p-4 transition-all hover:border-accent/60"
                             >
                               <button
                                 className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
@@ -1295,7 +1517,7 @@ export default function App() {
                       ).map((portal) => (
                         <button
                           key={portal.id}
-                          className="group flex items-center gap-3.5 rounded-xl border border-line bg-panel p-4 text-left transition-colors hover:border-accent"
+                          className="group flex items-center gap-3.5 rounded-2xl border border-line/80 bg-panel p-4 text-left transition-all hover:border-accent/60"
                           onClick={() => void handleConnectPortal(portal.id)}
                           type="button"
                         >
@@ -1384,7 +1606,14 @@ export default function App() {
             items: [item],
           })
         }
-        onDelete={(item) => setPromptMode({ kind: "delete", itemNames: [item.name] })}
+        onDelete={(item) => {
+          if (!selectedItems.some((s) => s.id === item.id)) {
+            setSelection([item.id]);
+            setPromptMode({ kind: "delete", itemNames: [item.name] });
+          } else {
+            setPromptMode({ kind: "delete", itemNames: selectedItems.map((i) => i.name) });
+          }
+        }}
         onDownload={(item) => void handleDownload(item)}
         onOpen={handleOpenItem}
         onOpenNewTab={(item) =>
@@ -1408,6 +1637,34 @@ export default function App() {
         state={contextMenu}
       />
 
+      <FolderContextMenu
+        canPaste={canWriteHere && (clipboard?.items.length ?? 0) > 0}
+        canUndoDelete={lastDeletedItems.length > 0}
+        canWrite={canWriteHere}
+        onClose={() => setFolderMenu(null)}
+        onCreateNew={(kind) => void handleCreateTemplate(kind)}
+        onOpenNotepad={() => setNotepadState({ open: true, item: null })}
+        onOpenPowerShell={openPowerShellTab}
+        onPaste={() =>
+          activeTab.providerId &&
+          void executePaste(activeTab.providerId, activeTab.folderId, activeTab.partitionId)
+        }
+        onProperties={() => {
+          if (!propertiesOpen) toggleProperties();
+        }}
+        onRefresh={() => {
+          forceRefreshRef.current = true;
+          triggerRefresh();
+        }}
+        onSetSort={(field, dir) => setSort(field, dir)}
+        onSetViewMode={(mode) => setViewMode(mode)}
+        onUndoDelete={() => void handleUndoDelete()}
+        sortBy={sortBy}
+        sortDirection={sortDirection}
+        state={folderMenu}
+        viewMode={viewMode}
+      />
+
       <ConflictDialog
         fileName={conflictPrompt?.fileName ?? null}
         onResolve={(choice, applyToAll) => {
@@ -1425,15 +1682,45 @@ export default function App() {
         partitionId={activeTab.partitionId}
       />
 
+      <NotepadModal
+        item={notepadState.item}
+        onClose={() => setNotepadState({ open: false, item: null })}
+        onDownload={(item) => void handleDownload(item)}
+        onSaved={() => {
+          forceRefreshRef.current = true;
+          triggerRefresh();
+        }}
+        open={notepadState.open}
+        parentId={activeTab.folderId}
+        partitionId={activeTab.partitionId}
+        providerId={notepadState.item?.providerId ?? activeTab.providerId}
+      />
+
+      <OfficePdfStudio
+        item={studioState.item}
+        kind={studioState.kind}
+        onClose={() => setStudioState({ open: false, kind: null, item: null })}
+        onDownload={(item) => void handleDownload(item)}
+        onSaved={() => {
+          forceRefreshRef.current = true;
+          triggerRefresh();
+        }}
+        open={studioState.open}
+        parentId={activeTab.folderId}
+        partitionId={activeTab.partitionId}
+        providerId={studioState.item?.providerId ?? activeTab.providerId}
+      />
+
       <PromptDialog
         busy={busy}
         mode={promptMode}
         onClose={() => setPromptMode(null)}
         onConfirmDelete={() => {
           if (!activeTab.providerId) return;
+          const deletedBatch = [...selectedItems];
           setBusy(true);
           void Promise.all(
-            selectedItems.map((it) =>
+            deletedBatch.map((it) =>
               vfsDelete({
                 providerId: it.providerId,
                 itemId: it.id,
@@ -1443,7 +1730,11 @@ export default function App() {
             ),
           )
             .then(() => {
+              if (activeTab.section !== "trash" && deletedBatch.length > 0) {
+                setLastDeletedItems(deletedBatch);
+              }
               setPromptMode(null);
+              forceRefreshRef.current = true;
               triggerRefresh();
             })
             .catch((err) => setNotice(extractErrorMessage(err, "Delete failed.")))

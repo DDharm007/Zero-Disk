@@ -103,6 +103,16 @@ export function disconnectProvider(providerId: string): Promise<void> {
   return invoke<void>("disconnect_provider", { providerId });
 }
 
+export function connectDropboxToken(params: {
+  accessToken: string;
+  displayName?: string | null;
+}): Promise<ProviderRecord> {
+  return invoke<ProviderRecord>("connect_dropbox_token", {
+    accessToken: params.accessToken,
+    displayName: params.displayName ?? null,
+  });
+}
+
 export type CloudPortalKind = "google_drive" | "onedrive" | "dropbox" | "terabox";
 
 export function openCloudPortal(portal: CloudPortalKind): Promise<void> {
@@ -289,6 +299,52 @@ export function clearMetadataCache(): Promise<void> {
 
 export function confirmAppExit(): Promise<void> {
   return invoke<void>("confirm_app_exit");
+}
+
+export function vfsReadFileBytes(params: {
+  providerId: string;
+  itemId: string;
+  partitionId?: string | null;
+}): Promise<PreviewPayload> {
+  return invoke<PreviewPayload>("vfs_read_file_bytes", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function vfsWriteFileBytes(params: {
+  providerId: string;
+  parentId: string;
+  existingItemId?: string | null;
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  partitionId?: string | null;
+}): Promise<CloudFile> {
+  return invoke<CloudFile>("vfs_write_file_bytes", {
+    providerId: params.providerId,
+    parentId: params.parentId,
+    existingItemId: params.existingItemId ?? null,
+    name: params.name,
+    mimeType: params.mimeType,
+    dataBase64: params.dataBase64,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export type PowerShellResult = {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  cwd: string;
+};
+
+export function execPowerShell(command: string, cwd?: string | null): Promise<PowerShellResult> {
+  return invoke<PowerShellResult>("exec_powershell", {
+    command,
+    cwd: cwd ?? null,
+  });
 }
 
 export function vfsGetCapabilities(providerId: string): Promise<ProviderCapabilities> {

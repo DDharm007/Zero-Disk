@@ -15,6 +15,8 @@ type ShortcutHandlers = {
   onGoForward?: () => void;
   onRefresh?: () => void;
   onNewTab?: () => void;
+  onUndo?: () => void;
+  onOpenTerminal?: () => void;
   onNextTab: () => void;
   onPrevTab: () => void;
   onCloseTab: () => void;
@@ -125,6 +127,14 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
           case "n":
             event.preventDefault();
             handlers.onNewFolder();
+            return;
+          case "z":
+            event.preventDefault();
+            handlers.onUndo?.();
+            return;
+          case "`":
+            event.preventDefault();
+            handlers.onOpenTerminal?.();
             return;
         }
       }
