@@ -111,6 +111,18 @@ const ALL_PORTAL_LABELS: [&str; 4] = [
     "portal-terabox",
 ];
 
+fn portal_mutex() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn find_child_webview(app: &AppHandle, label: &str) -> Option<tauri::Webview> {
+    app.get_webview(label).or_else(|| {
+        app.get_window("main")
+            .and_then(|w| w.webviews().into_iter().find(|wv| wv.label() == label))
+    })
+}
+
 fn portal_spec(portal: &str) -> Result<(&'static str, &'static str, &'static str, &'static str), AppError> {
     match portal {
         "google_drive" => Ok((
@@ -209,10 +221,11 @@ pub async fn show_embedded_portal(
     width: f64,
     height: f64,
 ) -> Result<(), AppError> {
+    let _guard = portal_mutex().lock().await;
     let (label, _, _, raw_url) = portal_spec(&portal)?;
     for other in ALL_PORTAL_LABELS {
         if other != label {
-            if let Some(wv) = app.get_webview(other) {
+            if let Some(wv) = find_child_webview(&app, other) {
                 let _ = wv.hide();
             }
         }
@@ -223,11 +236,17 @@ pub async fn show_embedded_portal(
     let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(clamped_w, clamped_h);
 
-    if let Some(existing) = app.get_webview(label) {
+    if let Some(existing) = find_child_webview(&app, label) {
         let _ = existing.set_position(pos);
         let _ = existing.set_size(size);
         let _ = existing.show();
         let _ = existing.set_focus();
+        return Ok(());
+    }
+    if let Some(existing_win) = app.get_webview_window(label) {
+        let _ = existing_win.unminimize();
+        let _ = existing_win.show();
+        let _ = existing_win.set_focus();
         return Ok(());
     }
 
@@ -235,17 +254,36 @@ pub async fn show_embedded_portal(
         .get_window("main")
         .ok_or_else(|| AppError::Invalid("Main ZeroDisk window not found.".into()))?;
     let url = url::Url::parse(raw_url).map_err(|e| AppError::Invalid(e.to_string()))?;
-    let child = main_window
-        .add_child(tauri::webview::WebviewBuilder::new(label, WebviewUrl::External(url)), pos, size)
-        .map_err(|e| AppError::Invalid(format!("Failed to attach cloud view: {e}")))?;
-    let _ = child.set_focus();
-    Ok(())
+    match main_window.add_child(
+        tauri::webview::WebviewBuilder::new(label, WebviewUrl::External(url)),
+        pos,
+        size,
+    ) {
+        Ok(child) => {
+            let _ = child.set_focus();
+            Ok(())
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            if msg.contains("already exists") {
+                if let Some(existing) = find_child_webview(&app, label) {
+                    let _ = existing.set_position(pos);
+                    let _ = existing.set_size(size);
+                    let _ = existing.show();
+                    let _ = existing.set_focus();
+                    return Ok(());
+                }
+            }
+            Err(AppError::Invalid(format!("Failed to attach cloud view: {msg}")))
+        }
+    }
 }
 
 #[tauri::command]
-pub fn hide_embedded_portals(app: AppHandle) -> Result<(), AppError> {
+pub async fn hide_embedded_portals(app: AppHandle) -> Result<(), AppError> {
+    let _guard = portal_mutex().lock().await;
     for label in ALL_PORTAL_LABELS {
-        if let Some(wv) = app.get_webview(label) {
+        if let Some(wv) = find_child_webview(&app, label) {
             let _ = wv.hide();
         }
     }
@@ -261,7 +299,7 @@ pub async fn disconnect_provider(
     if let Ok(Some(rec)) = state.db.get_provider(&provider_id) {
         if rec.provider_type.starts_with("portal_") {
             if let Ok((label, _, _, _)) = portal_spec(&rec.root_identifier) {
-                if let Some(wv) = app.get_webview(label) {
+                if let Some(wv) = find_child_webview(&app, label) {
                     let _ = wv.close();
                 }
             }

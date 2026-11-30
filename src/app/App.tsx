@@ -71,6 +71,7 @@ import type { PartitionView } from "../types/partitions";
 import type { ProviderRecord } from "../types/providers";
 import type { AppSettings } from "../types/settings";
 import type { TransferJobRecord, TransferProgressEvent } from "../types/transfers";
+import { formatBytes, providerIconClass } from "../utils/format";
 
 export default function App() {
   const tabs = useExplorerStore((s) => s.tabs);
@@ -439,24 +440,30 @@ export default function App() {
     const host = portalHostRef.current;
     if (!host) return;
 
+    let rafId = 0;
     const syncBounds = () => {
-      const rect = host.getBoundingClientRect();
-      if (rect.width < 100 || rect.height < 100) return;
-      void showEmbeddedPortal({
-        portal: activeTab.folderId,
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      }).catch((err) => setNotice(extractErrorMessage(err, "Failed to display cloud view.")));
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const rect = host.getBoundingClientRect();
+        if (rect.width < 100 || rect.height < 100) return;
+        void showEmbeddedPortal({
+          portal: activeTab.folderId,
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        })
+          .then(() => setNotice(null))
+          .catch((err) => setNotice(extractErrorMessage(err, "Failed to display cloud view.")));
+      });
     };
 
-    syncBounds();
     const observer = new ResizeObserver(syncBounds);
     observer.observe(host);
     window.addEventListener("resize", syncBounds);
 
     return () => {
+      cancelAnimationFrame(rafId);
       observer.disconnect();
       window.removeEventListener("resize", syncBounds);
     };
@@ -1084,6 +1091,172 @@ export default function App() {
                     </div>
                   </div>
 
+                  {providers.length > 0 ? (
+                    <section className="mt-7">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                          Cloud Drives ({providers.length})
+                        </h2>
+                        <span className="text-xs text-muted">Devices &amp; connected clouds</span>
+                      </div>
+                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {providers.map((p) => {
+                          const total = p.totalBytes ?? 0;
+                          const used = p.usedBytes ?? 0;
+                          const hasQuota = total > 0;
+                          const free = hasQuota ? Math.max(0, total - used) : 0;
+                          const pct = hasQuota ? Math.min(100, Math.round((used / total) * 100)) : 0;
+                          const isPortal = p.providerType.startsWith("portal_");
+
+                          return (
+                            <div
+                              key={p.id}
+                              className="group relative flex items-center gap-3.5 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-accent"
+                            >
+                              <button
+                                className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+                                onClick={() =>
+                                  openSection({
+                                    section: isPortal ? "portal" : "provider",
+                                    title: p.displayName,
+                                    providerId: p.id,
+                                    folderId: p.rootIdentifier || "root",
+                                    breadcrumbs: [
+                                      { id: p.rootIdentifier || "root", label: p.displayName },
+                                    ],
+                                  })
+                                }
+                                type="button"
+                              >
+                                <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-line bg-panel-2">
+                                  <i
+                                    aria-hidden="true"
+                                    className={`${providerIconClass(p.providerType)} text-xl text-accent`}
+                                  />
+                                  <img
+                                    alt=""
+                                    className="pointer-events-none absolute -top-1.5 -left-1.5 h-5 w-5 rounded-xs object-contain"
+                                    draggable={false}
+                                    src="/zerodisk-logo.png"
+                                  />
+                                </div>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2 pr-6">
+                                    <span className="truncate text-sm font-medium text-ink">
+                                      {p.displayName}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 h-3 w-full overflow-hidden rounded-xs border border-line bg-panel-2">
+                                    <div
+                                      className={`h-full transition-all ${
+                                        hasQuota
+                                          ? pct >= 90
+                                            ? "bg-danger"
+                                            : "bg-accent"
+                                          : "bg-accent/55"
+                                      }`}
+                                      style={{ width: hasQuota ? `${pct}%` : "100%" }}
+                                    />
+                                  </div>
+                                  <div className="mt-1 truncate text-[11px] text-muted">
+                                    {hasQuota
+                                      ? `${formatBytes(free)} free of ${formatBytes(total)}`
+                                      : `${p.accountIdentifier} · ${p.connectionStatus}`}
+                                  </div>
+                                </div>
+                              </button>
+
+                              <button
+                                aria-label={`Disconnect ${p.displayName}`}
+                                className="absolute top-3 right-3 rounded p-1 text-xs text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
+                                onClick={() => void onDisconnect(p.id)}
+                                title={`Disconnect ${p.displayName}`}
+                                type="button"
+                              >
+                                <i aria-hidden="true" className="fa-solid fa-xmark" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
+
+                  {partitions.length > 0 ? (
+                    <section className="mt-7">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                          Virtual Partitions ({partitions.length})
+                        </h2>
+                      </div>
+                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {partitions.map((part) => {
+                          const total = part.quotaBytes;
+                          const used = part.usedBytes + part.reservedBytes;
+                          const free = Math.max(0, total - used);
+                          const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+
+                          return (
+                            <div
+                              key={part.id}
+                              className="group relative flex items-center gap-3.5 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-accent"
+                            >
+                              <button
+                                className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+                                onClick={() =>
+                                  openSection({
+                                    section: "partition",
+                                    title: part.name,
+                                    providerId: part.providerId,
+                                    partitionId: part.id,
+                                    folderId: part.remoteRootId,
+                                    breadcrumbs: [{ id: part.remoteRootId, label: part.name }],
+                                  })
+                                }
+                                type="button"
+                              >
+                                <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-line bg-panel-2">
+                                  <i aria-hidden="true" className="fa-solid fa-hard-drive text-xl text-accent" />
+                                  <img
+                                    alt=""
+                                    className="pointer-events-none absolute -top-1.5 -left-1.5 h-5 w-5 rounded-xs object-contain"
+                                    draggable={false}
+                                    src="/zerodisk-logo.png"
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate pr-6 text-sm font-medium text-ink">
+                                    {part.name}
+                                  </div>
+                                  <div className="mt-1.5 h-3 w-full overflow-hidden rounded-xs border border-line bg-panel-2">
+                                    <div
+                                      className={`h-full transition-all ${pct >= 90 ? "bg-danger" : "bg-accent"}`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                  <div className="mt-1 truncate text-[11px] text-muted">
+                                    {formatBytes(free)} free of {formatBytes(total)}
+                                    {part.isReadOnly ? " · Read-Only" : ""}
+                                  </div>
+                                </div>
+                              </button>
+                              <button
+                                aria-label={`Settings for ${part.name}`}
+                                className="absolute top-3 right-3 rounded p-1 text-xs text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100"
+                                onClick={() => setEditingPartition(part)}
+                                title="Partition settings"
+                                type="button"
+                              >
+                                <i aria-hidden="true" className="fa-solid fa-sliders" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
+
                   <section className="mt-7">
                     <div className="flex items-center justify-between">
                       <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
@@ -1137,50 +1310,6 @@ export default function App() {
                       ))}
                     </div>
                   </section>
-
-                  {providers.length > 0 ? (
-                    <section className="mt-7">
-                      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                        Connected Storage
-                      </h2>
-                      <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
-                        {providers.map((p) => (
-                          <div
-                            key={p.id}
-                            className="flex items-center justify-between px-5 py-3.5 text-sm"
-                          >
-                            <button
-                              className="text-left hover:text-accent"
-                              onClick={() =>
-                                openSection({
-                                  section: p.providerType.startsWith("portal_") ? "portal" : "provider",
-                                  title: p.displayName,
-                                  providerId: p.id,
-                                  folderId: p.rootIdentifier || "root",
-                                  breadcrumbs: [
-                                    { id: p.rootIdentifier || "root", label: p.displayName },
-                                  ],
-                                })
-                              }
-                              type="button"
-                            >
-                              <div className="font-medium text-ink">{p.displayName}</div>
-                              <div className="text-xs text-muted">
-                                {p.accountIdentifier} · {p.connectionStatus}
-                              </div>
-                            </button>
-                            <button
-                              className="rounded-md border border-line px-3 py-1 text-xs text-muted hover:border-danger hover:text-danger"
-                              onClick={() => void onDisconnect(p.id)}
-                              type="button"
-                            >
-                              Disconnect
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  ) : null}
 
                   {notice ? <p className="mt-4 text-sm text-danger">{notice}</p> : null}
                 </div>
