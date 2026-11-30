@@ -31,6 +31,29 @@ const ONEDRIVE_SCOPES: &str = "offline_access Files.ReadWrite.All User.Read";
 
 const DROPBOX_AUTH_URL: &str = "https://www.dropbox.com/oauth2/authorize";
 const DROPBOX_TOKEN_URL: &str = "https://api.dropboxapi.com/oauth2/token";
+pub const DROPBOX_LOOPBACK_PORTS: [u16; 3] = [53682, 53683, 53684];
+
+async fn bind_oauth_listener(provider_type: ProviderType) -> Result<(TcpListener, u16), AppError> {
+    if provider_type == ProviderType::Dropbox {
+        for port in DROPBOX_LOOPBACK_PORTS {
+            if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await {
+                return Ok((listener, port));
+            }
+        }
+        return Err(AppError::Network(
+            "Could not bind Dropbox OAuth loopback port (53682, 53683, or 53684). Close conflicting local services and retry."
+                .into(),
+        ));
+    }
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| AppError::Network(format!("failed to bind OAuth loopback port: {e}")))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| AppError::Network(e.to_string()))?
+        .port();
+    Ok((listener, port))
+}
 
 #[derive(Debug, Clone)]
 pub struct PkcePair {
@@ -336,8 +359,9 @@ impl AuthManager {
         let (client_id, client_secret) = match provider_type {
             ProviderType::GoogleDrive => (
                 client_id_override
+                    .clone()
                     .filter(|s| !s.trim().is_empty())
-                    .or(settings.google_client_id)
+                    .or_else(|| settings.google_client_id.clone())
                     .or_else(|| std::env::var("ZERODISK_GOOGLE_CLIENT_ID").ok())
                     .or_else(|| option_env!("ZERODISK_GOOGLE_CLIENT_ID").map(str::to_string))
                     .filter(|s| !s.trim().is_empty())
@@ -349,14 +373,15 @@ impl AuthManager {
                     })?,
                 client_secret_override
                     .filter(|s| !s.trim().is_empty())
-                    .or(settings.google_client_secret)
+                    .or_else(|| settings.google_client_secret.clone())
                     .or_else(|| std::env::var("ZERODISK_GOOGLE_CLIENT_SECRET").ok())
                     .or_else(|| option_env!("ZERODISK_GOOGLE_CLIENT_SECRET").map(str::to_string)),
             ),
             ProviderType::OneDrive => (
                 client_id_override
+                    .clone()
                     .filter(|s| !s.trim().is_empty())
-                    .or(settings.onedrive_client_id)
+                    .or_else(|| settings.onedrive_client_id.clone())
                     .or_else(|| std::env::var("ZERODISK_ONEDRIVE_CLIENT_ID").ok())
                     .or_else(|| option_env!("ZERODISK_ONEDRIVE_CLIENT_ID").map(str::to_string))
                     .filter(|s| !s.trim().is_empty())
@@ -370,13 +395,15 @@ impl AuthManager {
             ),
             ProviderType::Dropbox => (
                 client_id_override
+                    .clone()
                     .filter(|s| !s.trim().is_empty())
+                    .or_else(|| settings.dropbox_client_id.clone())
                     .or_else(|| std::env::var("ZERODISK_DROPBOX_CLIENT_ID").ok())
                     .or_else(|| option_env!("ZERODISK_DROPBOX_CLIENT_ID").map(str::to_string))
                     .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| {
                         AppError::Invalid(
-                            "Dropbox OAuth App Key not set. Either paste your Dropbox App Key under Advanced or connect with a Dropbox Access Token."
+                            "Dropbox OAuth App Key not configured yet. Save a Dropbox App Key once in Settings (redirect URI http://127.0.0.1:53682/oauth/callback) or paste a Dropbox Access Token."
                                 .into(),
                         )
                     })?,
@@ -389,13 +416,31 @@ impl AuthManager {
             }
         };
 
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|e| AppError::Network(format!("failed to bind OAuth loopback port: {e}")))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| AppError::Network(e.to_string()))?
-            .port();
+        // Persist user-supplied OAuth Client ID once so subsequent sign-ins require zero key entry.
+        if let Some(ref supplied) = client_id_override.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let mut next_settings = settings.clone();
+            let mut changed = false;
+            match provider_type {
+                ProviderType::GoogleDrive if next_settings.google_client_id.as_deref() != Some(*supplied) => {
+                    next_settings.google_client_id = Some((*supplied).to_string());
+                    changed = true;
+                }
+                ProviderType::OneDrive if next_settings.onedrive_client_id.as_deref() != Some(*supplied) => {
+                    next_settings.onedrive_client_id = Some((*supplied).to_string());
+                    changed = true;
+                }
+                ProviderType::Dropbox if next_settings.dropbox_client_id.as_deref() != Some(*supplied) => {
+                    next_settings.dropbox_client_id = Some((*supplied).to_string());
+                    changed = true;
+                }
+                _ => {}
+            }
+            if changed {
+                let _ = self.db.save_settings(&next_settings);
+            }
+        }
+
+        let (listener, port) = bind_oauth_listener(provider_type).await?;
         let redirect_uri = format!("http://127.0.0.1:{port}/oauth/callback");
         let pkce = generate_pkce();
         let state = uuid::Uuid::new_v4().simple().to_string();
@@ -844,8 +889,15 @@ mod tests {
         assert!(
             validate_oauth_authorize_url("https://login.microsoftonline.com/common/oauth2/v2.0/authorize").is_ok()
         );
+        assert!(validate_oauth_authorize_url("https://www.dropbox.com/oauth2/authorize").is_ok());
         assert!(validate_oauth_authorize_url("http://accounts.google.com/auth").is_err());
         assert!(validate_oauth_authorize_url("https://evil.example.com/auth").is_err());
+    }
+
+    #[tokio::test]
+    async fn dropbox_uses_deterministic_loopback_port() {
+        let (_listener, port) = bind_oauth_listener(ProviderType::Dropbox).await.unwrap();
+        assert!(DROPBOX_LOOPBACK_PORTS.contains(&port));
     }
 
     #[tokio::test]

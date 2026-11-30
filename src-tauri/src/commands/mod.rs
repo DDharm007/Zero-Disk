@@ -923,10 +923,13 @@ pub async fn vfs_create_dir(
     name: String,
     partition_id: Option<String>,
 ) -> Result<CloudFile, AppError> {
-    state
-        .fs
+    let res = state
+        .commits
         .create_dir(&provider_id, &parent_id, &name, partition_id.as_deref())
-        .await
+        .await?;
+    res.item.ok_or_else(|| {
+        AppError::Invalid("Folder creation was staged; use Commit All or Agent mode.".into())
+    })
 }
 
 #[tauri::command]
@@ -937,10 +940,13 @@ pub async fn vfs_rename(
     new_name: String,
     partition_id: Option<String>,
 ) -> Result<CloudFile, AppError> {
-    state
-        .fs
+    let res = state
+        .commits
         .rename(&provider_id, &item_id, &new_name, partition_id.as_deref())
-        .await
+        .await?;
+    res.item.ok_or_else(|| {
+        AppError::Invalid("Rename was staged; use Commit All or Agent mode.".into())
+    })
 }
 
 #[tauri::command]
@@ -952,14 +958,15 @@ pub async fn vfs_delete(
     partition_id: Option<String>,
 ) -> Result<(), AppError> {
     state
-        .fs
+        .commits
         .delete(
             &provider_id,
             &item_id,
             permanent.unwrap_or(false),
             partition_id.as_deref(),
         )
-        .await
+        .await?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -979,15 +986,18 @@ pub async fn vfs_move(
     destination_parent_id: String,
     partition_id: Option<String>,
 ) -> Result<CloudFile, AppError> {
-    state
-        .fs
+    let res = state
+        .commits
         .move_item(
             &provider_id,
             &item_id,
             &destination_parent_id,
             partition_id.as_deref(),
         )
-        .await
+        .await?;
+    res.item.ok_or_else(|| {
+        AppError::Invalid("Move was staged; use Commit All or Agent mode.".into())
+    })
 }
 
 #[tauri::command]
@@ -999,8 +1009,8 @@ pub async fn vfs_copy_same_provider(
     new_name: Option<String>,
     partition_id: Option<String>,
 ) -> Result<CloudFile, AppError> {
-    state
-        .fs
+    let res = state
+        .commits
         .copy_same_provider(
             &provider_id,
             &item_id,
@@ -1008,7 +1018,10 @@ pub async fn vfs_copy_same_provider(
             new_name.as_deref(),
             partition_id.as_deref(),
         )
-        .await
+        .await?;
+    res.item.ok_or_else(|| {
+        AppError::Invalid("Copy was staged; use Commit All or Agent mode.".into())
+    })
 }
 
 #[tauri::command]
@@ -1087,8 +1100,57 @@ pub async fn vfs_write_file_bytes(
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(data_base64.trim())
         .map_err(|e| AppError::Invalid(format!("Invalid file data encoding: {e}")))?;
+    let res = state
+        .commits
+        .write_file_bytes(
+            &provider_id,
+            &parent_id,
+            existing_item_id.as_deref(),
+            &name,
+            &mime_type,
+            bytes::Bytes::from(decoded),
+            partition_id.as_deref(),
+        )
+        .await?;
+    res.item.ok_or_else(|| {
+        AppError::Invalid("File write was staged; use Commit All or Agent mode.".into())
+    })
+}
+
+#[tauri::command]
+pub async fn agent_create_dir(
+    state: State<'_, AppState>,
+    provider_id: String,
+    parent_id: String,
+    name: String,
+    partition_id: Option<String>,
+) -> Result<crate::commits::AgentMutationResult, AppError> {
     state
-        .fs
+        .commits
+        .create_dir(&provider_id, &parent_id, &name, partition_id.as_deref())
+        .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn agent_write_file_bytes(
+    state: State<'_, AppState>,
+    provider_id: String,
+    parent_id: String,
+    existing_item_id: Option<String>,
+    name: String,
+    mime_type: String,
+    data_base64: String,
+    partition_id: Option<String>,
+) -> Result<crate::commits::AgentMutationResult, AppError> {
+    use base64::Engine;
+    let provider_id = validate_resource_id(&provider_id, "providerId")?;
+    let parent_id = validate_resource_id(&parent_id, "parentId")?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|e| AppError::Invalid(format!("Invalid file data encoding: {e}")))?;
+    state
+        .commits
         .write_file_bytes(
             &provider_id,
             &parent_id,
@@ -1099,6 +1161,127 @@ pub async fn vfs_write_file_bytes(
             partition_id.as_deref(),
         )
         .await
+}
+
+#[tauri::command]
+pub async fn agent_rename(
+    state: State<'_, AppState>,
+    provider_id: String,
+    item_id: String,
+    new_name: String,
+    partition_id: Option<String>,
+) -> Result<crate::commits::AgentMutationResult, AppError> {
+    state
+        .commits
+        .rename(&provider_id, &item_id, &new_name, partition_id.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn agent_move(
+    state: State<'_, AppState>,
+    provider_id: String,
+    item_id: String,
+    destination_parent_id: String,
+    partition_id: Option<String>,
+) -> Result<crate::commits::AgentMutationResult, AppError> {
+    state
+        .commits
+        .move_item(
+            &provider_id,
+            &item_id,
+            &destination_parent_id,
+            partition_id.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn agent_copy_same_provider(
+    state: State<'_, AppState>,
+    provider_id: String,
+    item_id: String,
+    destination_parent_id: String,
+    new_name: Option<String>,
+    partition_id: Option<String>,
+) -> Result<crate::commits::AgentMutationResult, AppError> {
+    state
+        .commits
+        .copy_same_provider(
+            &provider_id,
+            &item_id,
+            &destination_parent_id,
+            new_name.as_deref(),
+            partition_id.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn agent_delete(
+    state: State<'_, AppState>,
+    provider_id: String,
+    item_id: String,
+    permanent: Option<bool>,
+    partition_id: Option<String>,
+) -> Result<crate::commits::AgentMutationResult, AppError> {
+    state
+        .commits
+        .delete(
+            &provider_id,
+            &item_id,
+            permanent.unwrap_or(false),
+            partition_id.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
+pub fn get_commit_stats(
+    state: State<AppState>,
+    provider_id: Option<String>,
+) -> Result<crate::commits::CommitStats, AppError> {
+    state.commits.stats(provider_id.as_deref())
+}
+
+#[tauri::command]
+pub fn list_commit_ops(
+    state: State<AppState>,
+    provider_id: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::database::repositories::CommitOpRecord>, AppError> {
+    state
+        .commits
+        .list_ops(provider_id.as_deref(), limit.unwrap_or(100))
+}
+
+#[tauri::command]
+pub async fn commit_pending_ops(
+    state: State<'_, AppState>,
+    provider_id: Option<String>,
+) -> Result<crate::commits::CommitBatchReport, AppError> {
+    state.commits.commit_pending(provider_id.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn retry_commit_op(
+    state: State<'_, AppState>,
+    op_id: String,
+) -> Result<crate::database::repositories::CommitOpRecord, AppError> {
+    state.commits.retry_op(&op_id).await
+}
+
+#[tauri::command]
+pub fn discard_commit_op(state: State<AppState>, op_id: String) -> Result<(), AppError> {
+    state.commits.discard_op(&op_id)
+}
+
+#[tauri::command]
+pub fn clear_committed_ops(
+    state: State<AppState>,
+    provider_id: Option<String>,
+) -> Result<usize, AppError> {
+    state.commits.clear_committed(provider_id.as_deref())
 }
 
 #[derive(Debug, Serialize)]

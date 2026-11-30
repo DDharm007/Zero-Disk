@@ -260,6 +260,14 @@ export function SettingsView({
               />
               Confirm before deleting remote files
             </label>
+            <label className="flex items-center gap-2 text-xs text-ink">
+              <input
+                checked={form.autoCommit ?? true}
+                onChange={(e) => setForm({ ...form, autoCommit: e.target.checked })}
+                type="checkbox"
+              />
+              Live Auto-Commit (push Explorer edits straight to cloud; uncheck to stage in Virtual RAM first)
+            </label>
           </section>
 
           <section className="space-y-3 border border-line bg-panel p-4">
@@ -374,6 +382,19 @@ export function SettingsView({
                   type="text"
                   value={form.onedriveClientId ?? ""}
                 />
+              </label>
+              <label className="block text-xs">
+                <span className="text-muted">Dropbox OAuth App Key (Client ID)</span>
+                <input
+                  className="mt-1 w-full border border-line bg-panel-2 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                  onChange={(e) => setForm({ ...form, dropboxClientId: e.target.value || null })}
+                  placeholder="Saved automatically after connecting Dropbox OAuth once"
+                  type="text"
+                  value={form.dropboxClientId ?? ""}
+                />
+                <span className="mt-1 block text-[11px] text-muted">
+                  Register redirect URI <code className="text-ink">http://127.0.0.1:53682/oauth/callback</code> and enable PKCE public clients in the Dropbox App Console.
+                </span>
               </label>
             </div>
           </section>

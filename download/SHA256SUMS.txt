@@ -1,1 +1,1 @@
-f4537c84b264ce287e508b2e5634242fe6316e405f142c72887e0d693dc09873  ZeroDisk-Setup.exe
+857cf1c2b075e5d3d5f308acbf94dc9fdf34befc49013baf3fa9b5d4a8a4eaa5  ZeroDisk-Setup.exe

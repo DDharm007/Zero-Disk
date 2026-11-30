@@ -236,7 +236,7 @@ describe("Milestone 13 UI Regression Suite", () => {
 
     await user.click(screen.getByRole("button", { name: /TeraBox/i }));
     expect(screen.getByText("No official API")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Open TeraBox Desktop Window/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open TeraBox Web View/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /WebDAV/i }));
     await user.type(

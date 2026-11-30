@@ -37,22 +37,32 @@ import { PartitionDetailsDialog } from "../features/partitions/PartitionDetailsD
 import { PartitionWizardDialog } from "../features/partitions/PartitionWizardDialog";
 import { ProviderDialog } from "../features/providers/ProviderDialog";
 import { applyThemePreference, SettingsView } from "../features/settings/SettingsView";
+import { CommitCenterView } from "../features/commits/CommitCenterView";
 import { TransferCentre } from "../features/transfers/TransferCentre";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import {
   addFavorite,
+  agentCopySameProvider,
+  agentCreateDir,
+  agentDelete,
+  agentMove,
+  agentRename,
+  agentWriteFileBytes,
   beginPortalLogin,
   cancelTransfer,
   checkPortalLoginStatus,
   clearCompletedTransfers,
+  commitPendingOps,
   confirmAppExit,
   connectCloudPortal,
   disconnectProvider,
   enqueueCrossProviderTransfer,
   extractErrorMessage,
+  getCommitStats,
   getIdentity,
   getSettings,
   hideEmbeddedPortals,
+  listCommitOps,
   listConnectedProviders,
   listFavorites,
   listPartitions,
@@ -67,23 +77,19 @@ import {
   resumeTransfer,
   retryTransfer,
   showEmbeddedPortal,
+  updateSettings,
   uploadLocalPaths,
   type CloudPortalKind,
-  vfsCopySameProvider,
-  vfsCreateDir,
-  vfsDelete,
   vfsGetMetadata,
   vfsGlobalSearch,
   vfsListDir,
   vfsListTrash,
-  vfsMove,
-  vfsRename,
   vfsRestore,
   vfsSearch,
-  vfsWriteFileBytes,
 } from "../services/ipc";
 import { useExplorerStore } from "../stores/explorerStore";
 import { useTransferStore } from "../stores/transferStore";
+import type { CommitOpRecord, CommitStats } from "../types/commits";
 import type { FavoriteRecord, RecentItemRecord, SkippedSearchProvider } from "../types/favorites";
 import type { CloudFile } from "../types/filesystem";
 import type { TerminalIdentity } from "../types/identity";
@@ -164,6 +170,8 @@ export default function App() {
   const [portalAuthError, setPortalAuthError] = useState<string | null>(null);
   const [promptMode, setPromptMode] = useState<PromptDialogMode>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [commitOps, setCommitOps] = useState<CommitOpRecord[]>([]);
+  const [commitStats, setCommitStats] = useState<CommitStats | null>(null);
   const [closeConfirmCount, setCloseConfirmCount] = useState<number | null>(null);
   const [osDropActive, setOsDropActive] = useState(false);
   const closeDialogRef = useRef<HTMLDialogElement>(null);
@@ -225,6 +233,33 @@ export default function App() {
     [openSection],
   );
 
+  const refreshCommits = useCallback(async () => {
+    try {
+      const [ops, stats] = await Promise.all([listCommitOps(null, 100), getCommitStats(null)]);
+      setCommitOps(ops);
+      setCommitStats(stats);
+    } catch {
+      // Ignore commit poll errors when running headless frontend tests.
+    }
+  }, []);
+
+  const handleToggleAutoCommit = useCallback(
+    async (nextAutoCommit: boolean) => {
+      if (!appSettings) return;
+      const saved = await updateSettings({ ...appSettings, autoCommit: nextAutoCommit });
+      setAppSettings(saved);
+      if (nextAutoCommit) {
+        const report = await commitPendingOps(null);
+        if (report.attempted > 0) {
+          forceRefreshRef.current = true;
+          triggerRefresh();
+        }
+      }
+      await refreshCommits();
+    },
+    [appSettings, refreshCommits, triggerRefresh],
+  );
+
   useEffect(() => {
     let cancelled = false;
     async function loadBoot() {
@@ -238,6 +273,8 @@ export default function App() {
           settings,
           loadedFavs,
           loadedRecent,
+          loadedOps,
+          loadedCommitStats,
         ] = await Promise.all([
           pingBackend(),
           getIdentity(),
@@ -247,6 +284,8 @@ export default function App() {
           getSettings(),
           listFavorites(),
           listRecentItems(50),
+          listCommitOps(null, 100).catch(() => [] as CommitOpRecord[]),
+          getCommitStats(null).catch(() => null),
         ]);
         if (cancelled) return;
         setBackendConnected(ping.ok);
@@ -256,6 +295,8 @@ export default function App() {
         setTransfers(loadedTransfers);
         setFavorites(loadedFavs);
         setRecentItems(loadedRecent);
+        setCommitOps(loadedOps);
+        setCommitStats(loadedCommitStats);
         setAppSettings(settings);
         applyThemePreference(settings.theme);
       } catch (error) {
@@ -272,11 +313,17 @@ export default function App() {
     let unlistenDragDrop: (() => void) | undefined;
     let unlistenPortalVerified: (() => void) | undefined;
     let unlistenPortalError: (() => void) | undefined;
+    let unlistenCommitUpdated: (() => void) | undefined;
 
     void listen<TransferProgressEvent>("transfer://progress", (event) => {
       applyTransferProgress(event.payload);
     }).then((fn) => {
       unlistenProgress = fn;
+    });
+    void listen<string>("commit://updated", () => {
+      void refreshCommits();
+    }).then((fn) => {
+      unlistenCommitUpdated = fn;
     });
     void listen<TransferJobRecord>("transfer://state", (event) => {
       applyTransferState(event.payload);
@@ -380,8 +427,9 @@ export default function App() {
       unlistenDragDrop?.();
       unlistenPortalVerified?.();
       unlistenPortalError?.();
+      unlistenCommitUpdated?.();
     };
-  }, [applyTransferProgress, applyTransferState, openSection, setTransfers, triggerRefresh]);
+  }, [applyTransferProgress, applyTransferState, openSection, refreshCommits, setTransfers, triggerRefresh]);
 
   const loadExplorerItems = useCallback(
     async (cursor?: string | null, append = false) => {
@@ -702,7 +750,7 @@ export default function App() {
             targetName = generateKeepBothName(item.name, existingNames);
             existingNames.add(targetName);
           } else if (decision === "replace") {
-            await vfsDelete({
+            await agentDelete({
               providerId: destProviderId,
               itemId: conflicting.id,
               permanent: false,
@@ -714,23 +762,23 @@ export default function App() {
         try {
           if (item.providerId === destProviderId && !item.isDirectory) {
             if (clip.mode === "cut") {
-              const moved = await vfsMove({
+              const moveRes = await agentMove({
                 providerId: destProviderId,
                 itemId: item.id,
                 destinationParentId: destFolderId,
                 partitionId: destPartitionId,
               });
-              if (targetName !== moved.name) {
-                await vfsRename({
+              if (moveRes.item && targetName !== moveRes.item.name) {
+                await agentRename({
                   providerId: destProviderId,
-                  itemId: moved.id,
+                  itemId: moveRes.item.id,
                   newName: targetName,
                   partitionId: destPartitionId,
                 });
               }
             } else {
               try {
-                await vfsCopySameProvider({
+                await agentCopySameProvider({
                   providerId: destProviderId,
                   itemId: item.id,
                   destinationParentId: destFolderId,
@@ -751,7 +799,7 @@ export default function App() {
               }
             }
           } else if (item.providerId === destProviderId && item.isDirectory && clip.mode === "cut") {
-            await vfsMove({
+            await agentMove({
               providerId: destProviderId,
               itemId: item.id,
               destinationParentId: destFolderId,
@@ -904,7 +952,7 @@ export default function App() {
         bytes = await createStarterPdfBytes("New ZeroDisk PDF Document");
       }
 
-      const created = await vfsWriteFileBytes({
+      const writeRes = await agentWriteFileBytes({
         providerId: activeTab.providerId,
         parentId: activeTab.folderId,
         name: fileName,
@@ -912,9 +960,14 @@ export default function App() {
         mimeType: spec.mime,
         partitionId: activeTab.partitionId,
       });
-      forceRefreshRef.current = true;
-      triggerRefresh();
-      openFileInBestApp(created);
+      await refreshCommits();
+      if (writeRes.committed && writeRes.item) {
+        forceRefreshRef.current = true;
+        triggerRefresh();
+        openFileInBestApp(writeRes.item);
+      } else {
+        setNotice(`Staged '${fileName}' in Virtual RAM. Click Commit Now to sync to cloud.`);
+      }
     } catch (err) {
       setNotice(extractErrorMessage(err, `Failed to create ${fileName}.`));
     } finally {
@@ -1177,6 +1230,11 @@ export default function App() {
           onOpenNewPartition={() => setWizardOpen(true)}
           onOpenNotepad={() => setNotepadState({ open: true, item: null })}
           partitions={partitions}
+          pendingCommitCount={
+            (commitStats?.stagedCount ?? 0) +
+            (commitStats?.retryingCount ?? 0) +
+            (commitStats?.failedCount ?? 0)
+          }
           providers={providers}
         />
 
@@ -1250,6 +1308,63 @@ export default function App() {
                 }}
                 onUpload={() => void handleUpload()}
               />
+
+              {isExplorerSection && canWriteHere ? (
+                <div className="flex h-8 shrink-0 items-center justify-between border-b border-line/70 bg-panel-2/70 px-4 text-[11px]">
+                  <div className="flex items-center gap-2 text-muted">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        appSettings?.autoCommit ?? true ? "bg-emerald-400" : "bg-amber-400"
+                      }`}
+                    />
+                    <span>
+                      {(appSettings?.autoCommit ?? true)
+                        ? `Live Auto-Commit ON (${activeProvider?.displayName ?? "Cloud"})`
+                        : "Virtual-RAM Stage Mode ON (changes queued before pushing to cloud)"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {((commitStats?.stagedCount ?? 0) + (commitStats?.retryingCount ?? 0)) > 0 ? (
+                      <button
+                        className="rounded border border-accent bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-ink hover:bg-accent hover:text-white"
+                        onClick={() => {
+                          void commitPendingOps(activeTab.providerId).then((report) => {
+                            if (report.succeeded > 0) {
+                              forceRefreshRef.current = true;
+                              triggerRefresh();
+                            }
+                            void refreshCommits();
+                          });
+                        }}
+                        type="button"
+                      >
+                        Commit Pending (
+                        {(commitStats?.stagedCount ?? 0) + (commitStats?.retryingCount ?? 0)})
+                      </button>
+                    ) : null}
+                    <button
+                      className="rounded border border-line bg-panel px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-ink"
+                      onClick={() => void handleToggleAutoCommit(!(appSettings?.autoCommit ?? true))}
+                      type="button"
+                    >
+                      {(appSettings?.autoCommit ?? true) ? "Switch to Stage Mode" : "Switch to Live Sync"}
+                    </button>
+                    <button
+                      className="rounded border border-line bg-panel px-2 py-0.5 text-[11px] text-accent hover:border-accent"
+                      onClick={() =>
+                        openSection({
+                          section: "commits",
+                          title: "Commit Agent",
+                          breadcrumbs: [{ id: "commits", label: "Commit Agent" }],
+                        })
+                      }
+                      type="button"
+                    >
+                      Commit Log
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               {activeTab.section === "trash" || activePartition?.isReadOnly ? (
                 <div className="flex h-8 shrink-0 items-center justify-between border-b border-line bg-panel-2 px-4">
@@ -1393,6 +1508,15 @@ export default function App() {
                 }
                 providerLabels={providerLabels}
                 speeds={transferSpeeds}
+              />
+            ) : activeTab.section === "commits" ? (
+              <CommitCenterView
+                autoCommit={appSettings?.autoCommit ?? true}
+                onRefresh={refreshCommits}
+                onToggleAutoCommit={handleToggleAutoCommit}
+                operations={commitOps}
+                providers={providers}
+                stats={commitStats}
               />
             ) : activeTab.section === "powershell" ? (
               <PowerShellView
@@ -1866,7 +1990,7 @@ export default function App() {
           setBusy(true);
           void Promise.all(
             deletedBatch.map((it) =>
-              vfsDelete({
+              agentDelete({
                 providerId: it.providerId,
                 itemId: it.id,
                 permanent: activeTab.section === "trash",
@@ -1874,13 +1998,19 @@ export default function App() {
               }),
             ),
           )
-            .then(() => {
-              if (activeTab.section !== "trash" && deletedBatch.length > 0) {
+            .then((results) => {
+              const allCommitted = results.every((r) => r.committed);
+              if (allCommitted && activeTab.section !== "trash" && deletedBatch.length > 0) {
                 setLastDeletedItems(deletedBatch);
               }
               setPromptMode(null);
-              forceRefreshRef.current = true;
-              triggerRefresh();
+              void refreshCommits();
+              if (allCommitted) {
+                forceRefreshRef.current = true;
+                triggerRefresh();
+              } else {
+                setNotice(`Staged ${results.length} delete operation(s). Click Commit Pending to apply to cloud.`);
+              }
             })
             .catch((err) => setNotice(extractErrorMessage(err, "Delete failed.")))
             .finally(() => setBusy(false));
@@ -1888,15 +2018,21 @@ export default function App() {
         onConfirmNewFolder={(name) => {
           if (!activeTab.providerId) return;
           setBusy(true);
-          void vfsCreateDir({
+          void agentCreateDir({
             providerId: activeTab.providerId,
             parentId: activeTab.folderId,
             name,
             partitionId: activeTab.partitionId,
           })
-            .then(() => {
+            .then((res) => {
               setPromptMode(null);
-              triggerRefresh();
+              void refreshCommits();
+              if (res.committed) {
+                forceRefreshRef.current = true;
+                triggerRefresh();
+              } else {
+                setNotice(`Staged folder '${name}'. Click Commit Pending to create it on cloud.`);
+              }
             })
             .catch((err) => setNotice(extractErrorMessage(err, "Could not create folder.")))
             .finally(() => setBusy(false));
@@ -1904,15 +2040,21 @@ export default function App() {
         onConfirmRename={(itemId, newName) => {
           if (!activeTab.providerId) return;
           setBusy(true);
-          void vfsRename({
+          void agentRename({
             providerId: activeTab.providerId,
             itemId,
             newName,
             partitionId: activeTab.partitionId,
           })
-            .then(() => {
+            .then((res) => {
               setPromptMode(null);
-              triggerRefresh();
+              void refreshCommits();
+              if (res.committed) {
+                forceRefreshRef.current = true;
+                triggerRefresh();
+              } else {
+                setNotice(`Staged rename to '${newName}'. Click Commit Pending to sync to cloud.`);
+              }
             })
             .catch((err) => setNotice(extractErrorMessage(err, "Rename failed.")))
             .finally(() => setBusy(false));

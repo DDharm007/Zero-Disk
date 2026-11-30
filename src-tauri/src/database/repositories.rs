@@ -90,6 +90,33 @@ pub struct TransferJobRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct CommitOpRecord {
+    pub id: String,
+    pub provider_id: String,
+    pub partition_id: Option<String>,
+    pub op_kind: String,
+    pub item_name: String,
+    pub target_id: String,
+    pub destination_id: Option<String>,
+    pub mime_type: Option<String>,
+    pub payload_path: Option<String>,
+    pub extra_json: Option<String>,
+    pub status: String,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    pub last_error: Option<String>,
+    pub remote_item_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub committed_at: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: String,
     pub language: String,
@@ -105,6 +132,10 @@ pub struct AppSettings {
     pub google_client_id: Option<String>,
     pub google_client_secret: Option<String>,
     pub onedrive_client_id: Option<String>,
+    #[serde(default)]
+    pub dropbox_client_id: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_commit: bool,
 }
 
 impl Default for AppSettings {
@@ -124,6 +155,8 @@ impl Default for AppSettings {
             google_client_id: None,
             google_client_secret: None,
             onedrive_client_id: None,
+            dropbox_client_id: None,
+            auto_commit: true,
         }
     }
 }
@@ -773,6 +806,212 @@ impl Database {
         })
     }
 
+    pub fn insert_commit_op(&self, op: &CommitOpRecord) -> Result<(), AppError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                r#"
+                INSERT INTO commit_operations (
+                    id, provider_id, partition_id, op_kind, item_name, target_id,
+                    destination_id, mime_type, payload_path, extra_json, status,
+                    attempts, max_attempts, last_error, remote_item_id,
+                    created_at, updated_at, committed_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                "#,
+                params![
+                    op.id,
+                    op.provider_id,
+                    op.partition_id,
+                    op.op_kind,
+                    op.item_name,
+                    op.target_id,
+                    op.destination_id,
+                    op.mime_type,
+                    op.payload_path,
+                    op.extra_json,
+                    op.status,
+                    op.attempts as i64,
+                    op.max_attempts as i64,
+                    op.last_error,
+                    op.remote_item_id,
+                    op.created_at,
+                    op.updated_at,
+                    op.committed_at,
+                ],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(())
+        })
+    }
+
+    pub fn update_commit_op(&self, op: &CommitOpRecord) -> Result<(), AppError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                r#"
+                UPDATE commit_operations
+                SET payload_path = ?2,
+                    extra_json = ?3,
+                    status = ?4,
+                    attempts = ?5,
+                    last_error = ?6,
+                    remote_item_id = ?7,
+                    updated_at = ?8,
+                    committed_at = ?9
+                WHERE id = ?1
+                "#,
+                params![
+                    op.id,
+                    op.payload_path,
+                    op.extra_json,
+                    op.status,
+                    op.attempts as i64,
+                    op.last_error,
+                    op.remote_item_id,
+                    op.updated_at,
+                    op.committed_at,
+                ],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(())
+        })
+    }
+
+    pub fn get_commit_op(&self, id: &str) -> Result<Option<CommitOpRecord>, AppError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT id, provider_id, partition_id, op_kind, item_name, target_id,
+                        destination_id, mime_type, payload_path, extra_json, status,
+                        attempts, max_attempts, last_error, remote_item_id,
+                        created_at, updated_at, committed_at
+                 FROM commit_operations WHERE id = ?1",
+                params![id],
+                map_commit_op_row,
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))
+        })
+    }
+
+    pub fn list_commit_ops(
+        &self,
+        provider_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CommitOpRecord>, AppError> {
+        let cap = limit.clamp(1, 500) as i64;
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            if let Some(pid) = provider_id {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, provider_id, partition_id, op_kind, item_name, target_id,
+                                destination_id, mime_type, payload_path, extra_json, status,
+                                attempts, max_attempts, last_error, remote_item_id,
+                                created_at, updated_at, committed_at
+                         FROM commit_operations
+                         WHERE provider_id = ?1
+                         ORDER BY created_at DESC LIMIT ?2",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![pid, cap], map_commit_op_row)
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for row in rows {
+                    out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+                }
+            } else {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, provider_id, partition_id, op_kind, item_name, target_id,
+                                destination_id, mime_type, payload_path, extra_json, status,
+                                attempts, max_attempts, last_error, remote_item_id,
+                                created_at, updated_at, committed_at
+                         FROM commit_operations
+                         ORDER BY created_at DESC LIMIT ?1",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![cap], map_commit_op_row)
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for row in rows {
+                    out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn list_pending_commit_ops(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Result<Vec<CommitOpRecord>, AppError> {
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            if let Some(pid) = provider_id {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, provider_id, partition_id, op_kind, item_name, target_id,
+                                destination_id, mime_type, payload_path, extra_json, status,
+                                attempts, max_attempts, last_error, remote_item_id,
+                                created_at, updated_at, committed_at
+                         FROM commit_operations
+                         WHERE provider_id = ?1 AND status IN ('staged', 'retrying', 'failed')
+                         ORDER BY created_at ASC",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![pid], map_commit_op_row)
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for row in rows {
+                    out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+                }
+            } else {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, provider_id, partition_id, op_kind, item_name, target_id,
+                                destination_id, mime_type, payload_path, extra_json, status,
+                                attempts, max_attempts, last_error, remote_item_id,
+                                created_at, updated_at, committed_at
+                         FROM commit_operations
+                         WHERE status IN ('staged', 'retrying', 'failed')
+                         ORDER BY created_at ASC",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let rows = stmt
+                    .query_map([], map_commit_op_row)
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for row in rows {
+                    out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn delete_commit_op(&self, id: &str) -> Result<Option<CommitOpRecord>, AppError> {
+        let existing = self.get_commit_op(id)?;
+        if existing.is_some() {
+            self.with_conn(|conn| {
+                conn.execute("DELETE FROM commit_operations WHERE id = ?1", params![id])
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                Ok(())
+            })?;
+        }
+        Ok(existing)
+    }
+
+    pub fn clear_committed_ops(&self, provider_id: Option<&str>) -> Result<usize, AppError> {
+        self.with_conn(|conn| {
+            if let Some(pid) = provider_id {
+                conn.execute(
+                    "DELETE FROM commit_operations WHERE provider_id = ?1 AND status = 'committed'",
+                    params![pid],
+                )
+            } else {
+                conn.execute("DELETE FROM commit_operations WHERE status = 'committed'", [])
+            }
+            .map_err(|e| AppError::Database(e.to_string()))
+        })
+    }
+
     pub fn recover_interrupted_state(&self) -> Result<usize, AppError> {
         let now = chrono::Utc::now().to_rfc3339();
         self.with_conn(|conn| {
@@ -787,6 +1026,15 @@ impl Database {
                     params![now],
                 )
                 .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute(
+                "UPDATE commit_operations
+                 SET status = 'retrying',
+                     last_error = COALESCE(last_error, 'Interrupted mid-commit; queued for retry'),
+                     updated_at = ?1
+                 WHERE status = 'committing'",
+                params![now],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
             tx.execute(
                 "UPDATE partitions SET reserved_bytes = 0, updated_at = ?1 WHERE reserved_bytes != 0",
                 params![now],
@@ -841,6 +1089,29 @@ fn map_partition_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PartitionRecor
         is_read_only: row.get::<_, i32>(8)? != 0,
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
+    })
+}
+
+fn map_commit_op_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CommitOpRecord> {
+    Ok(CommitOpRecord {
+        id: row.get(0)?,
+        provider_id: row.get(1)?,
+        partition_id: row.get(2)?,
+        op_kind: row.get(3)?,
+        item_name: row.get(4)?,
+        target_id: row.get(5)?,
+        destination_id: row.get(6)?,
+        mime_type: row.get(7)?,
+        payload_path: row.get(8)?,
+        extra_json: row.get(9)?,
+        status: row.get(10)?,
+        attempts: row.get::<_, i64>(11)?.max(0) as u32,
+        max_attempts: row.get::<_, i64>(12)?.max(1) as u32,
+        last_error: row.get(13)?,
+        remote_item_id: row.get(14)?,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
+        committed_at: row.get(17)?,
     })
 }
 

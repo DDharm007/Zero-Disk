@@ -1,6 +1,7 @@
 mod auth;
 mod cache;
 mod commands;
+mod commits;
 mod database;
 mod errors;
 mod filesystem;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use auth::AuthManager;
+use commits::CommitAgent;
 use database::{DB_FILENAME, Database};
 use filesystem::service::FilesystemService;
 use partitions::PartitionManager;
@@ -236,6 +238,9 @@ pub fn run() {
             if let Err(err) = auth.restore_connected_providers(&data_dir) {
                 tracing::warn!(error = %err, "failed to restore one or more cloud providers");
             }
+            let commits = CommitAgent::new(&data_dir, db.clone(), fs.clone())?;
+            commits.set_app_handle(app.handle().clone());
+            commits.start_background_worker();
             let partitions = Arc::new(PartitionManager::new(db.clone(), fs.clone()));
             let transfers = Arc::new(TransferManager::new(
                 db.clone(),
@@ -336,6 +341,7 @@ pub fn run() {
                 db,
                 fs,
                 auth,
+                commits,
                 partitions,
                 transfers,
                 identity: std::sync::Mutex::new(loaded),
@@ -410,6 +416,18 @@ pub fn run() {
             commands::vfs_read_preview,
             commands::vfs_read_file_bytes,
             commands::vfs_write_file_bytes,
+            commands::agent_create_dir,
+            commands::agent_write_file_bytes,
+            commands::agent_rename,
+            commands::agent_move,
+            commands::agent_copy_same_provider,
+            commands::agent_delete,
+            commands::get_commit_stats,
+            commands::list_commit_ops,
+            commands::commit_pending_ops,
+            commands::retry_commit_op,
+            commands::discard_commit_op,
+            commands::clear_committed_ops,
             commands::exec_powershell,
             commands::list_favorites,
             commands::add_favorite,

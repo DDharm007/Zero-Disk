@@ -113,6 +113,33 @@ CREATE INDEX IF NOT EXISTS idx_recent_accessed_at ON recent_items(accessed_at DE
 CREATE INDEX IF NOT EXISTS idx_transfers_status_created ON transfer_jobs(status, created_at DESC);
 "#,
     },
+    Migration {
+        version: 3,
+        name: "003_agentic_commits",
+        sql: r#"
+CREATE TABLE IF NOT EXISTS commit_operations (
+    id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    partition_id TEXT,
+    op_kind TEXT NOT NULL,
+    item_name TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    destination_id TEXT,
+    mime_type TEXT,
+    payload_path TEXT,
+    extra_json TEXT,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    last_error TEXT,
+    remote_item_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    committed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_commit_ops_status ON commit_operations(provider_id, status, created_at ASC);
+"#,
+    },
 ];
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), AppError> {
@@ -212,13 +239,22 @@ mod tests {
         )
         .unwrap();
 
-        run_migration_list(&mut conn, MIGRATIONS).expect("upgrade to v2");
+        run_migration_list(&mut conn, MIGRATIONS).expect("upgrade to v3");
         let version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
+
+        let commit_table_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='commit_operations'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(commit_table_exists, 1);
 
         let name: String = conn
             .query_row("SELECT display_name FROM terminals WHERE id = 1", [], |r| {

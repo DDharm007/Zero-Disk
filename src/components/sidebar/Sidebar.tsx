@@ -8,6 +8,7 @@ type SidebarProps = {
   providers: ProviderRecord[];
   partitions: PartitionView[];
   activeTransfersCount: number;
+  pendingCommitCount?: number;
   onOpenConnect: () => void;
   onOpenNewPartition: () => void;
   onEditPartition: (partition: PartitionView) => void;
@@ -23,6 +24,7 @@ export function Sidebar({
   providers,
   partitions,
   activeTransfersCount,
+  pendingCommitCount = 0,
   onOpenConnect,
   onOpenNewPartition,
   onEditPartition,
@@ -390,6 +392,25 @@ export function Sidebar({
             {activeTransfersCount > 0 ? (
               <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-medium text-white">
                 {activeTransfersCount}
+              </span>
+            ) : null}
+          </button>
+          <button
+            className={navCls(activeTab?.section === "commits")}
+            onClick={() =>
+              openSection({
+                section: "commits",
+                title: "Commit Agent",
+                breadcrumbs: [{ id: "commits", label: "Commit Agent" }],
+              })
+            }
+            type="button"
+          >
+            <i aria-hidden="true" className="fa-solid fa-cloud-arrow-up w-4 text-center text-[11px] text-accent" />
+            <span className="flex-1">Commit Agent</span>
+            {pendingCommitCount > 0 ? (
+              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                {pendingCommitCount}
               </span>
             ) : null}
           </button>

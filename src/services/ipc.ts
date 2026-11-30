@@ -21,6 +21,12 @@ import type {
 import type { ProviderCatalogEntry, ProviderRecord } from "../types/providers";
 import type { AppSettings, SortDirection, SortField } from "../types/settings";
 import type { TransferJobRecord } from "../types/transfers";
+import type {
+  AgentMutationResult,
+  CommitBatchReport,
+  CommitOpRecord,
+  CommitStats,
+} from "../types/commits";
 
 export type StructuredIpcError = {
   code?: string;
@@ -531,4 +537,125 @@ export function vfsReadPreview(params: {
     maxBytes: params.maxBytes ?? null,
     exportMime: params.exportMime ?? null,
   });
+}
+
+export function agentCreateDir(params: {
+  providerId: string;
+  parentId: string;
+  name: string;
+  partitionId?: string | null;
+}): Promise<AgentMutationResult> {
+  return invoke<AgentMutationResult>("agent_create_dir", {
+    providerId: params.providerId,
+    parentId: params.parentId,
+    name: params.name,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function agentWriteFileBytes(params: {
+  providerId: string;
+  parentId: string;
+  existingItemId?: string | null;
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  partitionId?: string | null;
+}): Promise<AgentMutationResult> {
+  return invoke<AgentMutationResult>("agent_write_file_bytes", {
+    providerId: params.providerId,
+    parentId: params.parentId,
+    existingItemId: params.existingItemId ?? null,
+    name: params.name,
+    mimeType: params.mimeType,
+    dataBase64: params.dataBase64,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function agentRename(params: {
+  providerId: string;
+  itemId: string;
+  newName: string;
+  partitionId?: string | null;
+}): Promise<AgentMutationResult> {
+  return invoke<AgentMutationResult>("agent_rename", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    newName: params.newName,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function agentMove(params: {
+  providerId: string;
+  itemId: string;
+  destinationParentId: string;
+  partitionId?: string | null;
+}): Promise<AgentMutationResult> {
+  return invoke<AgentMutationResult>("agent_move", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    destinationParentId: params.destinationParentId,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function agentCopySameProvider(params: {
+  providerId: string;
+  itemId: string;
+  destinationParentId: string;
+  newName?: string | null;
+  partitionId?: string | null;
+}): Promise<AgentMutationResult> {
+  return invoke<AgentMutationResult>("agent_copy_same_provider", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    destinationParentId: params.destinationParentId,
+    newName: params.newName ?? null,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function agentDelete(params: {
+  providerId: string;
+  itemId: string;
+  permanent?: boolean;
+  partitionId?: string | null;
+}): Promise<AgentMutationResult> {
+  return invoke<AgentMutationResult>("agent_delete", {
+    providerId: params.providerId,
+    itemId: params.itemId,
+    permanent: params.permanent ?? false,
+    partitionId: params.partitionId ?? null,
+  });
+}
+
+export function getCommitStats(providerId?: string | null): Promise<CommitStats> {
+  return invoke<CommitStats>("get_commit_stats", { providerId: providerId ?? null });
+}
+
+export function listCommitOps(providerId?: string | null, limit = 100): Promise<CommitOpRecord[]> {
+  return invoke<CommitOpRecord[]>("list_commit_ops", {
+    providerId: providerId ?? null,
+    limit,
+  });
+}
+
+export function commitPendingOps(providerId?: string | null): Promise<CommitBatchReport> {
+  return invoke<CommitBatchReport>("commit_pending_ops", {
+    providerId: providerId ?? null,
+  });
+}
+
+export function retryCommitOp(opId: string): Promise<CommitOpRecord> {
+  return invoke<CommitOpRecord>("retry_commit_op", { opId });
+}
+
+export function discardCommitOp(opId: string): Promise<void> {
+  return invoke<void>("discard_commit_op", { opId });
+}
+
+export function clearCommittedOps(providerId?: string | null): Promise<number> {
+  return invoke<number>("clear_committed_ops", { providerId: providerId ?? null });
 }

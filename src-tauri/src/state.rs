@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::auth::AuthManager;
+use crate::commits::CommitAgent;
 use crate::database::Database;
 use crate::filesystem::service::FilesystemService;
 use crate::identity::TerminalIdentity;
@@ -13,6 +14,7 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub fs: Arc<FilesystemService>,
     pub auth: Arc<AuthManager>,
+    pub commits: Arc<CommitAgent>,
     pub partitions: Arc<PartitionManager>,
     pub transfers: Arc<TransferManager>,
     pub identity: Mutex<TerminalIdentity>,

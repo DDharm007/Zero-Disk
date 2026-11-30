@@ -12,6 +12,7 @@ export type NavSection =
   | "partition"
   | "trash"
   | "transfers"
+  | "commits"
   | "powershell"
   | "settings";
 

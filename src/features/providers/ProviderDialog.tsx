@@ -260,44 +260,37 @@ export function ProviderDialog({
         <p className="mt-3 text-xs leading-5 text-muted">{activeEntry.statusNote}</p>
       ) : null}
 
-      {portalKind ? (
-        <div className="mt-4 rounded-xl border border-line bg-panel-2 p-3">
-          <div className="text-xs font-medium text-ink">
-            Live Cloud Web Session (No API Credentials Required)
-          </div>
-          <p className="mt-1 text-[11px] leading-4 text-muted">
-            Opens the official cloud website inside ZeroDisk so folders and uploads go straight to
-            your real cloud account. To also create folders inside ZeroDisk&apos;s Explorer view,
-            link with a token or OAuth Client ID below.
-          </p>
-          <button
-            className="mt-2.5 w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs font-medium text-ink hover:border-accent"
-            onClick={() => void handleOpenPortal(portalKind)}
-            type="button"
-          >
-            Open{" "}
-            {selected === "google_drive"
-              ? "Google Drive"
-              : selected === "onedrive"
-                ? "OneDrive"
-                : selected === "dropbox"
-                  ? "Dropbox"
-                  : "TeraBox"}{" "}
-            Desktop Window
-          </button>
-        </div>
-      ) : null}
-
       {selected === "terabox" ? (
-        <div className="mt-5 flex justify-end">
-          <button
-            autoFocus
-            className="border border-line bg-panel-2 px-4 py-2 text-sm hover:border-accent"
-            onClick={onClose}
-            type="button"
-          >
-            Done
-          </button>
+        <div className="mt-4 space-y-3">
+          {portalKind ? (
+            <div className="rounded-xl border border-line bg-panel-2 p-3">
+              <div className="text-xs font-medium text-ink">
+                TeraBox Web View (Browser-only — No Public Explorer API)
+              </div>
+              <p className="mt-1 text-[11px] leading-4 text-muted">
+                TeraBox does not provide an open third-party OAuth REST API or WebDAV endpoint, so
+                native ZeroDisk Explorer sync is unavailable for consumer TeraBox accounts. You can
+                still browse TeraBox via its web view below.
+              </p>
+              <button
+                className="mt-2.5 w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs font-medium text-ink hover:border-accent"
+                onClick={() => void handleOpenPortal(portalKind)}
+                type="button"
+              >
+                Open TeraBox Web View
+              </button>
+            </div>
+          ) : null}
+          <div className="flex justify-end">
+            <button
+              autoFocus
+              className="border border-line bg-panel-2 px-4 py-2 text-sm hover:border-accent"
+              onClick={onClose}
+              type="button"
+            >
+              Done
+            </button>
+          </div>
         </div>
       ) : (
         <form className="mt-4 space-y-3" onSubmit={handleSubmit}>
@@ -369,13 +362,22 @@ export function ProviderDialog({
               </label>
             </>
           ) : (
-            <div className="space-y-2.5 rounded-xl border border-line bg-panel-2 p-3 text-xs">
-              <div className="font-medium text-ink">
-                Native Cloud Sync (Creates real folders &amp; files on your cloud)
+            <div className="space-y-2.5 rounded-xl border border-accent/40 bg-panel-2 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">
+                  Native Windows-Style Explorer + Real-Time Commit Agent
+                </span>
+                <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                  Recommended
+                </span>
               </div>
+              <p className="text-[11px] leading-4 text-muted">
+                Mounts inside ZeroDisk&apos;s custom Explorer with live folder creation, cut/copy/paste,
+                Office/PDF editing, and Virtual-RAM staged commits directly to your real cloud.
+              </p>
               {selected === "dropbox" ? (
                 <label className="block text-xs text-muted">
-                  Dropbox Access Token (recommended — instant real Dropbox sync)
+                  Dropbox Access Token (instant test — zero setup)
                   <input
                     className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
                     onChange={(e) => setDropboxToken(e.target.value)}
@@ -386,13 +388,23 @@ export function ProviderDialog({
                 </label>
               ) : null}
               <label className="block text-xs text-muted">
-                OAuth Client ID {selected === "dropbox" ? "(or leave blank if using Access Token)" : ""}
+                OAuth App Key / Client ID {selected === "dropbox" ? "(saved once for 1-click browser sign-in)" : "(saved once in Settings)"}
                 <input
                   className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
                   onChange={(e) => setClientId(e.target.value)}
-                  placeholder="Optional custom OAuth 2.0 Client ID"
+                  placeholder={
+                    selected === "dropbox"
+                      ? "Leave blank if already saved in Settings"
+                      : "Optional custom OAuth 2.0 Client ID"
+                  }
                   value={clientId}
                 />
+                {selected === "dropbox" ? (
+                  <span className="mt-1 block text-[10px] text-muted">
+                    Dropbox PKCE redirect URI:{" "}
+                    <code className="text-ink">http://127.0.0.1:53682/oauth/callback</code>
+                  </span>
+                ) : null}
               </label>
               {selected === "google_drive" ? (
                 <label className="block text-xs text-muted">
@@ -411,27 +423,41 @@ export function ProviderDialog({
 
           {error ? <p className="text-xs text-danger">{error}</p> : null}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              className="border border-line bg-canvas px-4 py-2 text-sm hover:border-muted"
-              onClick={onClose}
-              type="button"
-            >
-              Cancel
-            </button>
-            <button
-              className="border border-accent bg-accent px-4 py-2 text-sm text-white disabled:opacity-50"
-              disabled={busy}
-              type="submit"
-            >
-              {busy
-                ? selected === "webdav"
-                  ? "Verifying…"
-                  : "Waiting for browser…"
-                : selected === "webdav"
-                  ? "Connect WebDAV"
-                  : "Link Explorer Account"}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            {portalKind ? (
+              <button
+                className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs text-muted hover:border-accent hover:text-ink"
+                onClick={() => void handleOpenPortal(portalKind)}
+                title="Opens website view only; does not sync ZeroDisk Explorer files"
+                type="button"
+              >
+                Open Web View Only
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                className="border border-line bg-canvas px-4 py-2 text-sm hover:border-muted"
+                onClick={onClose}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="border border-accent bg-accent px-4 py-2 text-sm text-white disabled:opacity-50"
+                disabled={busy}
+                type="submit"
+              >
+                {busy
+                  ? selected === "webdav"
+                    ? "Verifying…"
+                    : "Waiting for browser…"
+                  : selected === "webdav"
+                    ? "Connect WebDAV"
+                    : "Connect Explorer Drive"}
+              </button>
+            </div>
           </div>
         </form>
       )}

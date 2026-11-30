@@ -18,4 +18,6 @@ export type AppSettings = {
   googleClientId?: string | null;
   googleClientSecret?: string | null;
   onedriveClientId?: string | null;
+  dropboxClientId?: string | null;
+  autoCommit?: boolean;
 };
