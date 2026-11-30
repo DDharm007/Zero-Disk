@@ -39,11 +39,6 @@ export function Sidebar({
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel-2">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-        <img alt="" className="h-6 w-6" src="/zerodisk-logo.svg" />
-        <span className="text-sm font-medium tracking-tight text-ink">ZeroDisk</span>
-      </div>
-
       <nav aria-label="Primary navigation" className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
         <div className="space-y-0.5">
           <button

@@ -211,6 +211,34 @@ pub async fn pick_and_upload_files(
 }
 
 #[tauri::command]
+pub async fn upload_local_paths(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    destination_provider_id: String,
+    destination_folder_id: String,
+    destination_partition_id: Option<String>,
+) -> Result<Vec<TransferJobRecord>, AppError> {
+    let mut jobs = Vec::new();
+    for raw_path in paths {
+        let path = std::path::PathBuf::from(&raw_path);
+        if !path.is_file() {
+            continue;
+        }
+        let job = state
+            .transfers
+            .enqueue_upload_path(
+                path,
+                destination_provider_id.clone(),
+                destination_folder_id.clone(),
+                destination_partition_id.clone(),
+            )
+            .await?;
+        jobs.push(job);
+    }
+    Ok(jobs)
+}
+
+#[tauri::command]
 pub async fn pick_and_download_file(
     state: State<'_, AppState>,
     source_provider_id: String,

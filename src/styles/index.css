@@ -91,6 +91,8 @@ html,
 body,
 #root {
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
@@ -99,6 +101,39 @@ body {
   color: var(--zd-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"],
+.select-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+img,
+svg {
+  -webkit-user-drag: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--zd-panel-2);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--zd-line);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--zd-muted);
 }
 
 button,

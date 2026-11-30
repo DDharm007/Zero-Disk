@@ -161,6 +161,20 @@ export function pickAndUploadFiles(params: {
   });
 }
 
+export function uploadLocalPaths(params: {
+  paths: string[];
+  destinationProviderId: string;
+  destinationFolderId: string;
+  destinationPartitionId?: string | null;
+}): Promise<TransferJobRecord[]> {
+  return invoke<TransferJobRecord[]>("upload_local_paths", {
+    paths: params.paths,
+    destinationProviderId: params.destinationProviderId,
+    destinationFolderId: params.destinationFolderId,
+    destinationPartitionId: params.destinationPartitionId ?? null,
+  });
+}
+
 export function pickAndDownloadFile(params: {
   sourceProviderId: string;
   sourceItemId: string;

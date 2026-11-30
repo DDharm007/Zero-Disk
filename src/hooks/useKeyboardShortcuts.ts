@@ -11,6 +11,10 @@ type ShortcutHandlers = {
   onDelete: () => void;
   onOpenSelected: () => void;
   onGoUp: () => void;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
+  onRefresh?: () => void;
+  onNewTab?: () => void;
   onNextTab: () => void;
   onPrevTab: () => void;
   onCloseTab: () => void;
@@ -31,6 +35,35 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
         return;
       }
 
+      if (event.key === "F5") {
+        event.preventDefault();
+        handlers.onRefresh?.();
+        return;
+      }
+
+      if (event.key === "F3" || event.key === "F7") {
+        event.preventDefault();
+        return;
+      }
+
+      if (event.altKey) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          handlers.onGoBack?.();
+          return;
+        }
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          handlers.onGoForward?.();
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          handlers.onGoUp();
+          return;
+        }
+      }
+
       if (event.ctrlKey && event.key === "Tab") {
         event.preventDefault();
         if (event.shiftKey) {
@@ -41,16 +74,32 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
         return;
       }
 
-      if (event.ctrlKey && event.key.toLowerCase() === "w") {
-        event.preventDefault();
-        handlers.onCloseTab();
-        return;
-      }
-
-      if (event.ctrlKey && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        handlers.onSearch();
-        return;
+      if (event.ctrlKey) {
+        const lower = event.key.toLowerCase();
+        if (lower === "w") {
+          event.preventDefault();
+          handlers.onCloseTab();
+          return;
+        }
+        if (lower === "t") {
+          event.preventDefault();
+          handlers.onNewTab?.();
+          return;
+        }
+        if (lower === "r") {
+          event.preventDefault();
+          handlers.onRefresh?.();
+          return;
+        }
+        if (lower === "f") {
+          event.preventDefault();
+          handlers.onSearch();
+          return;
+        }
+        if (lower === "p" || lower === "s" || lower === "u") {
+          event.preventDefault();
+          return;
+        }
       }
 
       if (isEditable) return;

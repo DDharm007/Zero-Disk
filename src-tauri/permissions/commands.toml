@@ -52,6 +52,7 @@ commands.allow = [
   "list_transfers",
   "enqueue_cross_provider_transfer",
   "pick_and_upload_files",
+  "upload_local_paths",
   "pick_and_download_file",
   "cancel_transfer",
   "pause_transfer",

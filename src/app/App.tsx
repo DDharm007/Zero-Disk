@@ -11,9 +11,9 @@ import { PromptDialog, type PromptDialogMode } from "../components/dialogs/Promp
 import { FileExplorer } from "../components/file-explorer/FileExplorer";
 import { PropertiesPanel } from "../components/file-explorer/PropertiesPanel";
 import { StatusBar } from "../components/layout/StatusBar";
+import { TitleBar } from "../components/layout/TitleBar";
 import { PreviewDialog } from "../components/preview/PreviewDialog";
 import { Sidebar } from "../components/sidebar/Sidebar";
-import { TabBar } from "../components/tabs/TabBar";
 import { Toolbar } from "../components/toolbar/Toolbar";
 import { FavoritesView, RecentView } from "../features/favorites/FavoritesAndRecentView";
 import { PartitionDetailsDialog } from "../features/partitions/PartitionDetailsDialog";
@@ -46,6 +46,7 @@ import {
   resumeTransfer,
   retryTransfer,
   setDisplayName,
+  uploadLocalPaths,
   vfsCopySameProvider,
   vfsCreateDir,
   vfsDelete,
@@ -78,6 +79,9 @@ export default function App() {
   const openSection = useExplorerStore((s) => s.openSection);
   const openFolder = useExplorerStore((s) => s.openFolder);
   const goUp = useExplorerStore((s) => s.goUp);
+  const goBack = useExplorerStore((s) => s.goBack);
+  const goForward = useExplorerStore((s) => s.goForward);
+  const newTab = useExplorerStore((s) => s.newTab);
   const cycleTab = useExplorerStore((s) => s.cycleTab);
   const closeTab = useExplorerStore((s) => s.closeTab);
   const setSelection = useExplorerStore((s) => s.setSelection);
@@ -123,8 +127,15 @@ export default function App() {
   const [promptMode, setPromptMode] = useState<PromptDialogMode>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [closeConfirmCount, setCloseConfirmCount] = useState<number | null>(null);
+  const [osDropActive, setOsDropActive] = useState(false);
   const closeDialogRef = useRef<HTMLDialogElement>(null);
   const forceRefreshRef = useRef(false);
+  const dropTargetRef = useRef<{
+    canWriteHere: boolean;
+    providerId: string | null;
+    folderId: string;
+    partitionId: string | null;
+  }>({ canWriteHere: false, providerId: null, folderId: "root", partitionId: null });
 
   useEffect(() => {
     const dialog = closeDialogRef.current;
@@ -190,6 +201,8 @@ export default function App() {
     let unlistenProgress: (() => void) | undefined;
     let unlistenState: (() => void) | undefined;
     let unlistenClose: (() => void) | undefined;
+    let unlistenNavigate: (() => void) | undefined;
+    let unlistenDragDrop: (() => void) | undefined;
 
     void listen<TransferProgressEvent>("transfer://progress", (event) => {
       applyTransferProgress(event.payload);
@@ -210,14 +223,84 @@ export default function App() {
     }).then((fn) => {
       unlistenClose = fn;
     });
+    void listen<"transfers" | "settings">("app://navigate", (event) => {
+      if (event.payload === "transfers") {
+        openSection({
+          section: "transfers",
+          title: "Transfers",
+          breadcrumbs: [{ id: "transfers", label: "Transfers" }],
+        });
+      } else if (event.payload === "settings") {
+        openSection({
+          section: "settings",
+          title: "Settings",
+          breadcrumbs: [{ id: "settings", label: "Settings" }],
+        });
+      }
+    }).then((fn) => {
+      unlistenNavigate = fn;
+    });
+
+    const onContextMenuGlobal = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenuGlobal);
+
+    if ("__TAURI_INTERNALS__" in window) {
+      void import("@tauri-apps/api/window")
+        .then((mod) =>
+          mod.getCurrentWindow().onDragDropEvent((event) => {
+            if (event.payload.type === "enter" || event.payload.type === "over") {
+              setOsDropActive(true);
+            } else if (event.payload.type === "leave") {
+              setOsDropActive(false);
+            } else if (event.payload.type === "drop") {
+              setOsDropActive(false);
+              const target = dropTargetRef.current;
+              if (!target.canWriteHere || !target.providerId) {
+                setNotice("Open a writable cloud folder before dropping files from Windows.");
+                return;
+              }
+              void uploadLocalPaths({
+                paths: event.payload.paths,
+                destinationProviderId: target.providerId,
+                destinationFolderId: target.folderId,
+                destinationPartitionId: target.partitionId,
+              })
+                .then(async (jobs) => {
+                  if (jobs.length > 0) {
+                    setTransfers(await listTransfers());
+                  }
+                })
+                .catch((err) => setNotice(extractErrorMessage(err, "Drag upload failed.")));
+            }
+          }),
+        )
+        .then((fn) => {
+          unlistenDragDrop = fn;
+        })
+        .catch(() => {});
+    }
 
     return () => {
       cancelled = true;
+      window.removeEventListener("contextmenu", onContextMenuGlobal);
       unlistenProgress?.();
       unlistenState?.();
       unlistenClose?.();
+      unlistenNavigate?.();
+      unlistenDragDrop?.();
     };
-  }, [applyTransferProgress, applyTransferState, setTransfers, triggerRefresh]);
+  }, [applyTransferProgress, applyTransferState, openSection, setTransfers, triggerRefresh]);
 
   const loadExplorerItems = useCallback(
     async (cursor?: string | null, append = false) => {
@@ -647,10 +730,24 @@ export default function App() {
       if (selectedItems.length === 1) handleOpenItem(selectedItems[0]);
     },
     onGoUp: goUp,
+    onGoBack: goBack,
+    onGoForward: goForward,
+    onNewTab: newTab,
+    onRefresh: () => {
+      forceRefreshRef.current = true;
+      triggerRefresh();
+    },
     onNextTab: () => cycleTab(1),
     onPrevTab: () => cycleTab(-1),
     onCloseTab: () => closeTab(activeTab.id),
   });
+
+  dropTargetRef.current = {
+    canWriteHere,
+    providerId: activeTab.providerId,
+    folderId: activeTab.folderId,
+    partitionId: activeTab.partitionId,
+  };
 
   function handleDragStartItems(dragged: CloudFile[], e: DragEvent) {
     e.dataTransfer.setData(
@@ -690,20 +787,35 @@ export default function App() {
   const isGlobalSearchActive = searchQuery.trim().length > 0 && searchScope === "global";
 
   return (
-    <div className="flex h-full min-h-0 bg-canvas text-ink">
-      <Sidebar
-        activeTransfersCount={activeTransfersCount}
-        onDropOnTarget={handleDropOnTarget}
-        onEditPartition={(part) => setEditingPartition(part)}
-        onOpenConnect={() => setConnectOpen(true)}
-        onOpenNewPartition={() => setWizardOpen(true)}
-        partitions={partitions}
-        providers={providers}
-      />
+    <div className="relative flex h-full min-h-0 flex-col bg-canvas text-ink">
+      <TitleBar />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TabBar />
-        <Toolbar
+      {osDropActive ? (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/85">
+          <div className="border-2 border-dashed border-accent bg-panel px-8 py-6 text-center">
+            <i aria-hidden="true" className="fa-solid fa-cloud-arrow-up text-2xl text-accent" />
+            <p className="mt-2 text-sm font-medium text-ink">
+              {canWriteHere
+                ? `Drop files to stream directly into ${activeTab.title}`
+                : "Open a writable cloud folder to upload dropped files"}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex min-h-0 flex-1">
+        <Sidebar
+          activeTransfersCount={activeTransfersCount}
+          onDropOnTarget={handleDropOnTarget}
+          onEditPartition={(part) => setEditingPartition(part)}
+          onOpenConnect={() => setConnectOpen(true)}
+          onOpenNewPartition={() => setWizardOpen(true)}
+          partitions={partitions}
+          providers={providers}
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <Toolbar
           backendConnected={backendConnected}
           canDelete={selectedItems.length > 0 && !(activePartition?.isReadOnly)}
           canDownload={selectedItems.some((i) => !i.isDirectory)}
@@ -920,7 +1032,7 @@ export default function App() {
                 <dl className="mt-6 max-w-xl border border-line bg-panel">
                   <div className="grid grid-cols-[140px_1fr] border-b border-line px-4 py-3 text-sm">
                     <dt className="text-muted">Terminal ID</dt>
-                    <dd className="font-mono text-[13px]">{identity?.terminalId ?? "—"}</dd>
+                    <dd className="select-text font-mono text-[13px]">{identity?.terminalId ?? "—"}</dd>
                   </div>
                   <div className="grid grid-cols-[140px_1fr] px-4 py-3 text-sm">
                     <dt className="text-muted">Backend</dt>
@@ -1030,6 +1142,7 @@ export default function App() {
                 : `${providers.length} cloud provider${providers.length === 1 ? "" : "s"} connected`
           }
         />
+        </div>
       </div>
 
       <ContextMenu
