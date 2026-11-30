@@ -54,20 +54,20 @@ export function TitleBar() {
   }
 
   return (
-    <header className="flex h-9 shrink-0 items-center border-b border-line bg-panel-2">
+    <header className="flex h-10 shrink-0 items-center border-b border-line bg-panel-2">
       <div
-        className="flex h-full shrink-0 items-center gap-2 border-r border-line px-3"
+        className="flex h-full shrink-0 items-center gap-2.5 border-r border-line px-3.5"
         data-tauri-drag-region
       >
-        <img alt="" className="h-5 w-5 pointer-events-none rounded-xs object-contain" draggable={false} src="/zerodisk-logo.png" />
-        <span className="pointer-events-none text-xs font-medium tracking-tight text-ink">
+        <img alt="" className="pointer-events-none h-7 w-7 object-contain" draggable={false} src="/zerodisk-logo.png" />
+        <span className="pointer-events-none text-xs font-semibold tracking-tight text-ink">
           ZeroDisk
         </span>
       </div>
 
       <div
         aria-label="Explorer tabs"
-        className="flex h-full min-w-0 flex-1 items-end overflow-x-auto px-1.5"
+        className="flex h-full min-w-0 flex-1 items-end overflow-x-auto px-2 pt-1"
         role="tablist"
       >
         {tabs.map((tab) => {
@@ -75,7 +75,7 @@ export function TitleBar() {
           return (
             <div
               key={tab.id}
-              className={`group flex h-8 max-w-48 shrink-0 items-center gap-1.5 border-x border-t px-3 text-xs ${
+              className={`group flex h-8 max-w-48 shrink-0 items-center gap-1.5 rounded-t-lg border-x border-t px-3 text-xs transition-colors ${
                 active
                   ? "border-line border-t-accent bg-panel text-ink"
                   : "border-transparent text-muted hover:bg-panel/60 hover:text-ink"

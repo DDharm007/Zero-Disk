@@ -118,6 +118,9 @@ pub fn run() {
             ));
             tracing::info!(terminal_id = %loaded.terminal_id, "installation identity ready");
             if let Some(main_win) = app.get_webview_window("main") {
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    let _ = main_win.set_icon(icon);
+                }
                 if let Some(geom) = load_window_geometry(&data_dir) {
                     let _ = main_win.set_size(Size::Physical(PhysicalSize::new(geom.width, geom.height)));
                     let _ = main_win.set_position(Position::Physical(PhysicalPosition::new(geom.x, geom.y)));
@@ -236,6 +239,9 @@ pub fn run() {
             commands::connect_webdav,
             commands::start_oauth_provider,
             commands::open_cloud_portal,
+            commands::connect_cloud_portal,
+            commands::show_embedded_portal,
+            commands::hide_embedded_portals,
             commands::disconnect_provider,
             commands::list_partitions,
             commands::create_partition,

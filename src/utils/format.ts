@@ -56,9 +56,15 @@ export function fileIconClass(mimeType: string, isDirectory: boolean): string {
 export function providerIconClass(providerType: string): string {
   switch (providerType) {
     case "google_drive":
+    case "portal_google_drive":
       return "fa-brands fa-google-drive";
     case "onedrive":
+    case "portal_onedrive":
       return "fa-brands fa-microsoft";
+    case "portal_dropbox":
+      return "fa-brands fa-dropbox";
+    case "portal_terabox":
+      return "fa-solid fa-box-archive";
     case "webdav":
       return "fa-solid fa-server";
     default:

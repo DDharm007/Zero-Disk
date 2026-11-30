@@ -1,5 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { clearMetadataCache, extractErrorMessage, getSettings, updateSettings } from "../../services/ipc";
+import {
+  clearMetadataCache,
+  extractErrorMessage,
+  getSettings,
+  setDisplayName,
+  updateSettings,
+} from "../../services/ipc";
+import type { TerminalIdentity } from "../../types/identity";
 import type {
   AppSettings,
   SortDirection,
@@ -10,7 +17,9 @@ import type {
 
 type SettingsViewProps = {
   initialSettings?: AppSettings | null;
+  identity?: TerminalIdentity | null;
   onSettingsSaved?: (settings: AppSettings) => void;
+  onIdentityUpdated?: (identity: TerminalIdentity) => void;
 };
 
 export function applyThemePreference(theme: ThemePreference) {
@@ -29,13 +38,24 @@ export function applyThemePreference(theme: ThemePreference) {
   }
 }
 
-export function SettingsView({ initialSettings = null, onSettingsSaved }: SettingsViewProps) {
+export function SettingsView({
+  initialSettings = null,
+  identity = null,
+  onSettingsSaved,
+  onIdentityUpdated,
+}: SettingsViewProps) {
   const [form, setForm] = useState<AppSettings | null>(initialSettings);
   const [loading, setLoading] = useState(initialSettings === null);
   const [saving, setSaving] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [deviceName, setDeviceName] = useState(identity?.displayName ?? "");
+  const [savingName, setSavingName] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (identity?.displayName) setDeviceName(identity.displayName);
+  }, [identity?.displayName]);
 
   useEffect(() => {
     if (initialSettings) {
@@ -120,7 +140,50 @@ export function SettingsView({ initialSettings = null, onSettingsSaved }: Settin
         </div>
 
         <form className="mt-6 space-y-6" onSubmit={(e) => void handleSubmit(e)}>
-          <section className="space-y-3 border border-line bg-panel p-4">
+          {identity ? (
+            <section className="space-y-3 rounded-xl border border-line bg-panel p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-medium text-ink">Device Identity</h2>
+                <span className="select-text font-mono text-[11px] text-muted">
+                  {identity.terminalId}
+                </span>
+              </div>
+              <div className="flex items-end gap-2">
+                <label className="block flex-1 text-xs">
+                  <span className="text-muted">Device display name</span>
+                  <input
+                    className="mt-1 w-full rounded-md border border-line bg-panel-2 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
+                    maxLength={64}
+                    onChange={(e) => setDeviceName(e.target.value)}
+                    value={deviceName}
+                  />
+                </label>
+                <button
+                  className="rounded-md border border-line bg-panel-2 px-3 py-1.5 text-xs text-ink hover:border-accent disabled:opacity-50"
+                  disabled={savingName}
+                  onClick={() => {
+                    setSavingName(true);
+                    setErrorMessage(null);
+                    setStatusMessage(null);
+                    void setDisplayName(deviceName)
+                      .then((updated) => {
+                        onIdentityUpdated?.(updated);
+                        setStatusMessage("Device name updated.");
+                      })
+                      .catch((err) =>
+                        setErrorMessage(extractErrorMessage(err, "Could not update name.")),
+                      )
+                      .finally(() => setSavingName(false));
+                  }}
+                  type="button"
+                >
+                  {savingName ? "Saving…" : "Update Name"}
+                </button>
+              </div>
+            </section>
+          ) : null}
+
+          <section className="space-y-3 rounded-xl border border-line bg-panel p-4">
             <h2 className="text-sm font-medium text-ink">Appearance & Explorer Defaults</h2>
             <div>
               <span className="block text-xs text-muted">Theme</span>

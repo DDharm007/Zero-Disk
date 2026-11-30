@@ -32,6 +32,9 @@ commands.allow = [
   "connect_webdav",
   "start_oauth_provider",
   "open_cloud_portal",
+  "connect_cloud_portal",
+  "show_embedded_portal",
+  "hide_embedded_portals",
   "disconnect_provider"
 ]
 

@@ -112,18 +112,18 @@ export function Toolbar({
   }, [searchOpen]);
 
   const btnCls = (enabled: boolean) =>
-    `inline-flex min-h-6 min-w-6 items-center justify-center gap-1.5 px-2 py-1 text-xs ${
+    `inline-flex min-h-7 min-w-7 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors ${
       enabled
         ? "text-ink hover:bg-panel-2"
         : "cursor-not-allowed text-muted/45"
     }`;
 
   return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-3 py-1.5">
+    <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3 py-1.5">
       <div
         ref={barRef}
         aria-label="Explorer actions"
-        className="flex flex-wrap items-center gap-1"
+        className="flex flex-nowrap items-center gap-1 overflow-x-auto"
         {...({ focusgroup: "toolbar wrap" } as Record<string, string>)}
         role="toolbar"
       >

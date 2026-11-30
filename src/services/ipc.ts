@@ -109,6 +109,24 @@ export function openCloudPortal(portal: CloudPortalKind): Promise<void> {
   return invoke<void>("open_cloud_portal", { portal });
 }
 
+export function connectCloudPortal(portal: CloudPortalKind): Promise<ProviderRecord> {
+  return invoke<ProviderRecord>("connect_cloud_portal", { portal });
+}
+
+export function showEmbeddedPortal(params: {
+  portal: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): Promise<void> {
+  return invoke<void>("show_embedded_portal", params);
+}
+
+export function hideEmbeddedPortals(): Promise<void> {
+  return invoke<void>("hide_embedded_portals");
+}
+
 export function listPartitions(): Promise<PartitionView[]> {
   return invoke<PartitionView[]>("list_partitions");
 }

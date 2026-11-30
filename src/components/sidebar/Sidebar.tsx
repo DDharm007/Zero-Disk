@@ -33,8 +33,10 @@ export function Sidebar({
   const [partitionsOpen, setPartitionsOpen] = useState(true);
 
   const navCls = (active: boolean) =>
-    `flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs ${
-      active ? "bg-panel font-medium text-ink" : "text-muted hover:bg-panel/60 hover:text-ink"
+    `flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+      active
+        ? "bg-accent/15 font-medium text-ink"
+        : "text-muted hover:bg-panel/70 hover:text-ink"
     }`;
 
   return (
@@ -103,9 +105,11 @@ export function Sidebar({
           ) : (
             <ul className="space-y-0.5">
               {providers.map((p) => {
-                const expanded = expandedProviders[p.id] ?? true;
+                const isPortal = p.providerType.startsWith("portal_");
+                const expanded = !isPortal && (expandedProviders[p.id] ?? true);
                 const isProviderActive =
-                  activeTab?.section === "provider" && activeTab.providerId === p.id;
+                  (activeTab?.section === "provider" || activeTab?.section === "portal") &&
+                  activeTab.providerId === p.id;
                 const rootLabel =
                   p.providerType === "google_drive"
                     ? "My Drive"
@@ -116,29 +120,32 @@ export function Sidebar({
                 return (
                   <li key={p.id}>
                     <div className="flex items-center">
+                      {!isPortal ? (
+                        <button
+                          aria-expanded={expanded}
+                          aria-label={`Toggle ${p.displayName}`}
+                          className="px-1.5 py-1 text-[10px] text-muted hover:text-ink"
+                          onClick={() =>
+                            setExpandedProviders((prev) => ({ ...prev, [p.id]: !expanded }))
+                          }
+                          type="button"
+                        >
+                          <i
+                            aria-hidden="true"
+                            className={`fa-solid ${expanded ? "fa-chevron-down" : "fa-chevron-right"}`}
+                          />
+                        </button>
+                      ) : null}
                       <button
-                        aria-expanded={expanded}
-                        aria-label={`Toggle ${p.displayName}`}
-                        className="px-1.5 py-1 text-[10px] text-muted hover:text-ink"
-                        onClick={() =>
-                          setExpandedProviders((prev) => ({ ...prev, [p.id]: !expanded }))
-                        }
-                        type="button"
-                      >
-                        <i
-                          aria-hidden="true"
-                          className={`fa-solid ${expanded ? "fa-chevron-down" : "fa-chevron-right"}`}
-                        />
-                      </button>
-                      <button
-                        className={`flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-xs ${
-                          isProviderActive && activeTab?.folderId === (p.rootIdentifier || "root")
-                            ? "bg-panel font-medium text-ink"
+                        className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          isProviderActive &&
+                          (isPortal || activeTab?.folderId === (p.rootIdentifier || "root"))
+                            ? "bg-accent/15 font-medium text-ink"
                             : "text-ink hover:bg-panel/60"
                         }`}
                         onClick={() =>
                           openSection({
-                            section: "provider",
+                            section: isPortal ? "portal" : "provider",
                             title: p.displayName,
                             providerId: p.id,
                             folderId: p.rootIdentifier || "root",
@@ -416,11 +423,11 @@ export function Sidebar({
         </div>
       </nav>
 
-      <div className="mt-auto border-t border-line px-4 py-2.5 text-[11px] leading-4 text-muted">
-        {providers.length === 0
-          ? "Connect Google Drive, OneDrive, or WebDAV."
-          : `${providers.length} provider${providers.length === 1 ? "" : "s"} · ${partitions.length} partition${partitions.length === 1 ? "" : "s"}`}
-      </div>
+      {providers.length > 0 ? (
+        <div className="mt-auto border-t border-line px-4 py-2.5 text-[11px] leading-4 text-muted">
+          {`${providers.length} cloud${providers.length === 1 ? "" : "s"} · ${partitions.length} partition${partitions.length === 1 ? "" : "s"}`}
+        </div>
+      ) : null}
     </aside>
   );
 }

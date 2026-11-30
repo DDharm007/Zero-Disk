@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  connectCloudPortal,
   connectWebdav,
   extractErrorMessage,
   listProviderCatalog,
-  openCloudPortal,
   startOAuthProvider,
   type CloudPortalKind,
 } from "../../services/ipc";
@@ -14,6 +14,7 @@ type ProviderDialogProps = {
   open: boolean;
   onClose: () => void;
   onConnected: (provider: ProviderRecord) => void;
+  onPortalOpened?: (provider: ProviderRecord) => void;
 };
 
 type WebDavPreset = {
@@ -55,7 +56,7 @@ const WEBDAV_PRESETS: WebDavPreset[] = [
   },
 ];
 
-export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogProps) {
+export function ProviderDialog({ open, onClose, onConnected, onPortalOpened }: ProviderDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
   const [selected, setSelected] = useState<ProviderType>("webdav");
@@ -121,11 +122,19 @@ export function ProviderDialog({ open, onClose, onConnected }: ProviderDialogPro
 
   async function handleOpenPortal(portal: CloudPortalKind) {
     setError(null);
+    setBusy(true);
     try {
-      await openCloudPortal(portal);
+      const record = await connectCloudPortal(portal);
+      if (onPortalOpened) {
+        onPortalOpened(record);
+      } else {
+        onConnected(record);
+      }
       onClose();
     } catch (err) {
-      setError(extractErrorMessage(err, "Could not open cloud portal window."));
+      setError(extractErrorMessage(err, "Could not open cloud portal."));
+    } finally {
+      setBusy(false);
     }
   }
 

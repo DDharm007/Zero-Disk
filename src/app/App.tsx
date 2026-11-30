@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Breadcrumbs } from "../components/breadcrumbs/Breadcrumbs";
 import { ContextMenu, type ContextMenuState } from "../components/context-menu/ContextMenu";
@@ -27,17 +27,18 @@ import {
   cancelTransfer,
   clearCompletedTransfers,
   confirmAppExit,
+  connectCloudPortal,
   disconnectProvider,
   enqueueCrossProviderTransfer,
   extractErrorMessage,
   getIdentity,
   getSettings,
+  hideEmbeddedPortals,
   listConnectedProviders,
   listFavorites,
   listPartitions,
   listRecentItems,
   listTransfers,
-  openCloudPortal,
   pauseTransfer,
   pickAndDownloadFile,
   pickAndUploadFiles,
@@ -46,8 +47,9 @@ import {
   removeFavorite,
   resumeTransfer,
   retryTransfer,
-  setDisplayName,
+  showEmbeddedPortal,
   uploadLocalPaths,
+  type CloudPortalKind,
   vfsCopySameProvider,
   vfsCreateDir,
   vfsDelete,
@@ -111,11 +113,8 @@ export default function App() {
   const [connectOpen, setConnectOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editingPartition, setEditingPartition] = useState<PartitionView | null>(null);
-  const [draftName, setDraftName] = useState("");
-  const [backendStatus, setBackendStatus] = useState("Checking backend…");
   const [backendConnected, setBackendConnected] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [items, setItems] = useState<CloudFile[]>([]);
@@ -130,6 +129,7 @@ export default function App() {
   const [closeConfirmCount, setCloseConfirmCount] = useState<number | null>(null);
   const [osDropActive, setOsDropActive] = useState(false);
   const closeDialogRef = useRef<HTMLDialogElement>(null);
+  const portalHostRef = useRef<HTMLDivElement>(null);
   const forceRefreshRef = useRef(false);
   const dropTargetRef = useRef<{
     canWriteHere: boolean;
@@ -181,9 +181,7 @@ export default function App() {
         ]);
         if (cancelled) return;
         setBackendConnected(ping.ok);
-        setBackendStatus(ping.ok ? "Backend connected" : "Backend unavailable");
         setIdentity(loaded);
-        setDraftName(loaded.displayName);
         setProviders(connected);
         setPartitions(loadedPartitions);
         setTransfers(loadedTransfers);
@@ -194,7 +192,6 @@ export default function App() {
       } catch (error) {
         if (cancelled) return;
         setBackendConnected(false);
-        setBackendStatus("Backend unavailable");
         setNotice(extractErrorMessage(error, "Could not reach the backend."));
       }
     }
@@ -424,20 +421,65 @@ export default function App() {
     });
   }
 
-  async function onRenameTerminal(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
+  const anyModalOpen =
+    connectOpen ||
+    wizardOpen ||
+    editingPartition !== null ||
+    promptMode !== null ||
+    previewItem !== null ||
+    conflictPrompt !== null ||
+    closeConfirmCount !== null;
+
+  useEffect(() => {
+    if (activeTab.section !== "portal" || anyModalOpen) {
+      void hideEmbeddedPortals().catch(() => {});
+      return;
+    }
+
+    const host = portalHostRef.current;
+    if (!host) return;
+
+    const syncBounds = () => {
+      const rect = host.getBoundingClientRect();
+      if (rect.width < 100 || rect.height < 100) return;
+      void showEmbeddedPortal({
+        portal: activeTab.folderId,
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      }).catch((err) => setNotice(extractErrorMessage(err, "Failed to display cloud view.")));
+    };
+
+    syncBounds();
+    const observer = new ResizeObserver(syncBounds);
+    observer.observe(host);
+    window.addEventListener("resize", syncBounds);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncBounds);
+    };
+  }, [activeTab.section, activeTab.folderId, anyModalOpen]);
+
+  async function handleConnectPortal(portal: CloudPortalKind) {
     setNotice(null);
-    setSavedNotice(null);
     try {
-      const updated = await setDisplayName(draftName);
-      setIdentity(updated);
-      setDraftName(updated.displayName);
-      setSavedNotice("Display name updated.");
-    } catch (error) {
-      setNotice(extractErrorMessage(error, "Could not save the display name."));
-    } finally {
-      setBusy(false);
+      const record = await connectCloudPortal(portal);
+      setProviders((prev) =>
+        prev.some((p) => p.id === record.id)
+          ? prev.map((p) => (p.id === record.id ? record : p))
+          : [...prev, record],
+      );
+      openSection({
+        section: "portal",
+        title: record.displayName,
+        providerId: record.id,
+        folderId: record.rootIdentifier || portal,
+        breadcrumbs: [{ id: record.rootIdentifier || portal, label: record.displayName }],
+      });
+    } catch (err) {
+      setNotice(extractErrorMessage(err, "Could not connect cloud portal."));
     }
   }
 
@@ -816,96 +858,100 @@ export default function App() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <Toolbar
-          backendConnected={backendConnected}
-          canDelete={selectedItems.length > 0 && !(activePartition?.isReadOnly)}
-          canDownload={selectedItems.some((i) => !i.isDirectory)}
-          canPaste={canWriteHere && (clipboard?.items.length ?? 0) > 0}
-          canRename={
-            selectedItems.length === 1 &&
-            selectedItems[0].canRename &&
-            !(activePartition?.isReadOnly)
-          }
-          canWrite={canWriteHere}
-          hasSelection={selectedItems.length > 0}
-          onCopy={() =>
-            setClipboard({
-              mode: "copy",
-              sourcePartitionId: activeTab.partitionId,
-              items: selectedItems,
-            })
-          }
-          onCut={() =>
-            setClipboard({
-              mode: "cut",
-              sourcePartitionId: activeTab.partitionId,
-              items: selectedItems,
-            })
-          }
-          onDelete={() =>
-            setPromptMode({ kind: "delete", itemNames: selectedItems.map((i) => i.name) })
-          }
-          onDownload={() => void handleDownload()}
-          onNewFolder={() => setPromptMode({ kind: "new_folder" })}
-          onPaste={() =>
-            activeTab.providerId &&
-            void executePaste(activeTab.providerId, activeTab.folderId, activeTab.partitionId)
-          }
-          onRefresh={() => {
-            forceRefreshRef.current = true;
-            triggerRefresh();
-          }}
-          onRename={() => {
-            if (selectedItems.length === 1) {
-              setPromptMode({
-                kind: "rename",
-                itemId: selectedItems[0].id,
-                initialName: selectedItems[0].name,
-              });
-            }
-          }}
-          onUpload={() => void handleUpload()}
-        />
-
-        <div className="flex h-8 shrink-0 items-center justify-between border-b border-line bg-panel-2 px-4">
-          <Breadcrumbs
-            onDropOnFolder={(folderId, e) => {
-              if (activeTab.providerId) {
-                handleDropOnTarget(
-                  {
-                    providerId: activeTab.providerId,
-                    folderId,
-                    partitionId: activeTab.partitionId,
-                  },
-                  e,
-                );
-              }
-            }}
-          />
-          <div className="flex items-center gap-2">
-            {activeTab.section === "trash" && selectedItems.length === 1 && activeTab.providerId ? (
-              <button
-                className="border border-line px-2 py-0.5 text-[11px] hover:border-accent"
-                onClick={() => {
-                  void vfsRestore({
-                    providerId: activeTab.providerId!,
-                    itemId: selectedItems[0].id,
+          {isExplorerSection || activeTab.section === "trash" || isGlobalSearchActive ? (
+            <>
+              <Toolbar
+                backendConnected={backendConnected}
+                canDelete={selectedItems.length > 0 && !(activePartition?.isReadOnly)}
+                canDownload={selectedItems.some((i) => !i.isDirectory)}
+                canPaste={canWriteHere && (clipboard?.items.length ?? 0) > 0}
+                canRename={
+                  selectedItems.length === 1 &&
+                  selectedItems[0].canRename &&
+                  !(activePartition?.isReadOnly)
+                }
+                canWrite={canWriteHere}
+                hasSelection={selectedItems.length > 0}
+                onCopy={() =>
+                  setClipboard({
+                    mode: "copy",
+                    sourcePartitionId: activeTab.partitionId,
+                    items: selectedItems,
                   })
-                    .then(triggerRefresh)
-                    .catch((err) => setNotice(extractErrorMessage(err, "Restore failed.")));
+                }
+                onCut={() =>
+                  setClipboard({
+                    mode: "cut",
+                    sourcePartitionId: activeTab.partitionId,
+                    items: selectedItems,
+                  })
+                }
+                onDelete={() =>
+                  setPromptMode({ kind: "delete", itemNames: selectedItems.map((i) => i.name) })
+                }
+                onDownload={() => void handleDownload()}
+                onNewFolder={() => setPromptMode({ kind: "new_folder" })}
+                onPaste={() =>
+                  activeTab.providerId &&
+                  void executePaste(activeTab.providerId, activeTab.folderId, activeTab.partitionId)
+                }
+                onRefresh={() => {
+                  forceRefreshRef.current = true;
+                  triggerRefresh();
                 }}
-                type="button"
-              >
-                Restore Selected
-              </button>
-            ) : null}
-            {activePartition?.isReadOnly ? (
-              <span className="border border-line px-2 py-0.5 text-[10px] text-warning">
-                Read-Only Partition
-              </span>
-            ) : null}
-          </div>
-        </div>
+                onRename={() => {
+                  if (selectedItems.length === 1) {
+                    setPromptMode({
+                      kind: "rename",
+                      itemId: selectedItems[0].id,
+                      initialName: selectedItems[0].name,
+                    });
+                  }
+                }}
+                onUpload={() => void handleUpload()}
+              />
+
+              <div className="flex h-8 shrink-0 items-center justify-between border-b border-line bg-panel-2 px-4">
+                <Breadcrumbs
+                  onDropOnFolder={(folderId, e) => {
+                    if (activeTab.providerId) {
+                      handleDropOnTarget(
+                        {
+                          providerId: activeTab.providerId,
+                          folderId,
+                          partitionId: activeTab.partitionId,
+                        },
+                        e,
+                      );
+                    }
+                  }}
+                />
+                <div className="flex items-center gap-2">
+                  {activeTab.section === "trash" && selectedItems.length === 1 && activeTab.providerId ? (
+                    <button
+                      className="rounded border border-line px-2 py-0.5 text-[11px] hover:border-accent"
+                      onClick={() => {
+                        void vfsRestore({
+                          providerId: activeTab.providerId!,
+                          itemId: selectedItems[0].id,
+                        })
+                          .then(triggerRefresh)
+                          .catch((err) => setNotice(extractErrorMessage(err, "Restore failed.")));
+                      }}
+                      type="button"
+                    >
+                      Restore Selected
+                    </button>
+                  ) : null}
+                  {activePartition?.isReadOnly ? (
+                    <span className="rounded border border-line px-2 py-0.5 text-[10px] text-warning">
+                      Read-Only Partition
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </>
+          ) : null}
 
         {skippedSearchProviders.length > 0 ? (
           <div className="border-b border-line bg-panel px-4 py-1.5 text-[11px] text-muted">
@@ -1000,146 +1046,157 @@ export default function App() {
                 speeds={transferSpeeds}
               />
             ) : activeTab.section === "home" ? (
-              <div className="min-h-0 flex-1 overflow-auto px-8 py-7">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <p className="text-xs uppercase tracking-wider text-muted">Installation</p>
-                    <h1 className="mt-1 text-2xl font-medium tracking-tight">
-                      {identity?.displayName ?? "Loading…"}
-                    </h1>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      className="border border-line bg-panel px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
-                      disabled={providers.length === 0}
-                      onClick={() => setWizardOpen(true)}
-                      type="button"
-                    >
-                      New Partition
-                    </button>
-                    <button
-                      className="border border-accent bg-accent px-4 py-2 text-sm text-white hover:opacity-90"
-                      onClick={() => setConnectOpen(true)}
-                      type="button"
-                    >
-                      Connect Cloud Storage
-                    </button>
-                  </div>
-                </div>
-                <p className="mt-3 max-w-xl text-sm leading-6 text-muted">
-                  ZeroDisk is a cloud-only desktop file explorer. Connect Google Drive, OneDrive, or
-                  WebDAV to browse and stream files across clouds with bounded memory.
-                </p>
-                <dl className="mt-6 max-w-xl border border-line bg-panel">
-                  <div className="grid grid-cols-[140px_1fr] border-b border-line px-4 py-3 text-sm">
-                    <dt className="text-muted">Terminal ID</dt>
-                    <dd className="select-text font-mono text-[13px]">{identity?.terminalId ?? "—"}</dd>
-                  </div>
-                  <div className="grid grid-cols-[140px_1fr] px-4 py-3 text-sm">
-                    <dt className="text-muted">Backend</dt>
-                    <dd>{backendStatus}</dd>
-                  </div>
-                </dl>
-                <form className="mt-6 flex max-w-xl items-end gap-3" onSubmit={onRenameTerminal}>
-                  <label className="block flex-1 text-sm">
-                    <span className="text-muted">Display name</span>
-                    <input
-                      className="mt-1 w-full border border-line bg-panel px-3 py-2 text-sm outline-none focus:border-accent"
-                      maxLength={64}
-                      onChange={(event) => setDraftName(event.target.value)}
-                      value={draftName}
-                    />
-                  </label>
-                  <button
-                    className="border border-line bg-panel px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
-                    disabled={busy || !identity}
-                    type="submit"
-                  >
-                    {busy ? "Saving…" : "Save"}
-                  </button>
-                </form>
-
-                <section className="mt-8 max-w-2xl">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-medium text-ink">
-                      Direct Cloud Windows (No API Key Required)
-                    </h2>
-                    <span className="text-[11px] text-muted">Sign in with your own account</span>
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(
-                      [
-                        { id: "google_drive", label: "Google Drive", icon: "fa-brands fa-google-drive" },
-                        { id: "onedrive", label: "OneDrive", icon: "fa-solid fa-cloud" },
-                        { id: "dropbox", label: "Dropbox", icon: "fa-brands fa-dropbox" },
-                        { id: "terabox", label: "TeraBox", icon: "fa-solid fa-box-archive" },
-                      ] as const
-                    ).map((portal) => (
+              <div className="min-h-0 flex-1 overflow-auto px-10 py-9">
+                <div className="mx-auto max-w-4xl">
+                  <div className="flex flex-wrap items-center justify-between gap-6 rounded-xl border border-line bg-panel p-6">
+                    <div className="flex items-center gap-5">
+                      <img
+                        alt="ZeroDisk"
+                        className="h-16 w-16 shrink-0 object-contain"
+                        draggable={false}
+                        src="/zerodisk-logo.png"
+                      />
+                      <div>
+                        <h1 className="text-2xl font-semibold tracking-tight text-ink">
+                          ZeroDisk
+                        </h1>
+                        <p className="mt-1 text-sm text-muted">
+                          Unified cloud desktop explorer with zero local storage overhead.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5">
                       <button
-                        key={portal.id}
-                        className="flex items-center gap-2 border border-line bg-panel px-3 py-2.5 text-left text-xs text-ink hover:border-accent"
-                        onClick={() =>
-                          void openCloudPortal(portal.id).catch((err) =>
-                            setNotice(extractErrorMessage(err, "Could not open cloud portal.")),
-                          )
-                        }
+                        className="rounded-lg border border-line bg-panel-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-accent disabled:opacity-45"
+                        disabled={providers.length === 0}
+                        onClick={() => setWizardOpen(true)}
                         type="button"
                       >
-                        <i aria-hidden="true" className={`${portal.icon} text-accent`} />
-                        <span>{portal.label}</span>
+                        New Partition
                       </button>
-                    ))}
+                      <button
+                        className="rounded-lg border border-accent bg-accent px-4 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                        onClick={() => setConnectOpen(true)}
+                        type="button"
+                      >
+                        Connect Cloud Storage
+                      </button>
+                    </div>
                   </div>
-                </section>
 
-                {providers.length > 0 ? (
-                  <section className="mt-8 max-w-2xl">
-                    <h2 className="text-sm font-medium text-ink">Connected Accounts</h2>
-                    <div className="mt-2 divide-y divide-line border border-line bg-panel">
-                      {providers.map((p) => (
-                        <div
-                          key={p.id}
-                          className="flex items-center justify-between px-4 py-3 text-sm"
+                  <section className="mt-7">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                        Open Cloud Directly
+                      </h2>
+                      <span className="text-xs text-muted">No API keys required</span>
+                    </div>
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      {(
+                        [
+                          {
+                            id: "google_drive",
+                            label: "Google Drive",
+                            desc: "Sign in directly",
+                            icon: "fa-brands fa-google-drive",
+                          },
+                          {
+                            id: "onedrive",
+                            label: "OneDrive",
+                            desc: "Sign in directly",
+                            icon: "fa-solid fa-cloud",
+                          },
+                          {
+                            id: "dropbox",
+                            label: "Dropbox",
+                            desc: "Sign in directly",
+                            icon: "fa-brands fa-dropbox",
+                          },
+                          {
+                            id: "terabox",
+                            label: "TeraBox",
+                            desc: "Sign in directly",
+                            icon: "fa-solid fa-box-archive",
+                          },
+                        ] as const
+                      ).map((portal) => (
+                        <button
+                          key={portal.id}
+                          className="group flex items-center gap-3.5 rounded-xl border border-line bg-panel p-4 text-left transition-colors hover:border-accent"
+                          onClick={() => void handleConnectPortal(portal.id)}
+                          type="button"
                         >
-                          <button
-                            className="text-left hover:text-accent"
-                            onClick={() =>
-                              openSection({
-                                section: "provider",
-                                title: p.displayName,
-                                providerId: p.id,
-                                folderId: p.rootIdentifier || "root",
-                                breadcrumbs: [
-                                  { id: p.rootIdentifier || "root", label: p.displayName },
-                                ],
-                              })
-                            }
-                            type="button"
-                          >
-                            <div className="font-medium">{p.displayName}</div>
-                            <div className="text-xs text-muted">
-                              {p.accountIdentifier} · {p.connectionStatus}
-                            </div>
-                          </button>
-                          <button
-                            className="border border-line px-3 py-1 text-xs text-muted hover:border-danger hover:text-danger"
-                            onClick={() => void onDisconnect(p.id)}
-                            type="button"
-                          >
-                            Disconnect
-                          </button>
-                        </div>
+                          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-base text-accent transition-transform group-hover:scale-105">
+                            <i aria-hidden="true" className={portal.icon} />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-ink">{portal.label}</div>
+                            <div className="text-[11px] text-muted">{portal.desc}</div>
+                          </div>
+                        </button>
                       ))}
                     </div>
                   </section>
-                ) : null}
 
-                {savedNotice ? <p className="mt-3 text-sm text-success">{savedNotice}</p> : null}
-                {notice ? <p className="mt-3 text-sm text-danger">{notice}</p> : null}
+                  {providers.length > 0 ? (
+                    <section className="mt-7">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                        Connected Storage
+                      </h2>
+                      <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
+                        {providers.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between px-5 py-3.5 text-sm"
+                          >
+                            <button
+                              className="text-left hover:text-accent"
+                              onClick={() =>
+                                openSection({
+                                  section: p.providerType.startsWith("portal_") ? "portal" : "provider",
+                                  title: p.displayName,
+                                  providerId: p.id,
+                                  folderId: p.rootIdentifier || "root",
+                                  breadcrumbs: [
+                                    { id: p.rootIdentifier || "root", label: p.displayName },
+                                  ],
+                                })
+                              }
+                              type="button"
+                            >
+                              <div className="font-medium text-ink">{p.displayName}</div>
+                              <div className="text-xs text-muted">
+                                {p.accountIdentifier} · {p.connectionStatus}
+                              </div>
+                            </button>
+                            <button
+                              className="rounded-md border border-line px-3 py-1 text-xs text-muted hover:border-danger hover:text-danger"
+                              onClick={() => void onDisconnect(p.id)}
+                              type="button"
+                            >
+                              Disconnect
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ) : null}
+
+                  {notice ? <p className="mt-4 text-sm text-danger">{notice}</p> : null}
+                </div>
+              </div>
+            ) : activeTab.section === "portal" ? (
+              <div
+                ref={portalHostRef}
+                className="flex min-h-0 flex-1 items-center justify-center bg-canvas text-xs text-muted"
+              >
+                {anyModalOpen ? "Dialog open…" : `Loading ${activeTab.title}…`}
               </div>
             ) : activeTab.section === "settings" ? (
               <SettingsView
+                identity={identity}
                 initialSettings={appSettings}
+                onIdentityUpdated={(updated) => setIdentity(updated)}
                 onSettingsSaved={(saved) => setAppSettings(saved)}
               />
             ) : (
@@ -1300,6 +1357,20 @@ export default function App() {
       <ProviderDialog
         onClose={() => setConnectOpen(false)}
         onConnected={(provider) => setProviders((prev) => [...prev, provider])}
+        onPortalOpened={(record) => {
+          setProviders((prev) =>
+            prev.some((p) => p.id === record.id)
+              ? prev.map((p) => (p.id === record.id ? record : p))
+              : [...prev, record],
+          );
+          openSection({
+            section: "portal",
+            title: record.displayName,
+            providerId: record.id,
+            folderId: record.rootIdentifier || "dropbox",
+            breadcrumbs: [{ id: record.rootIdentifier || "dropbox", label: record.displayName }],
+          });
+        }}
         open={connectOpen}
       />
       <PartitionWizardDialog

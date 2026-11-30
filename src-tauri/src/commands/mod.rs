@@ -1,5 +1,7 @@
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder,
+};
 
 use crate::database::repositories::{
     AppSettings, FavoriteRecord, ProviderRecord, RecentItemRecord, TransferJobRecord,
@@ -102,31 +104,47 @@ pub async fn start_oauth_provider(
         .await
 }
 
+const ALL_PORTAL_LABELS: [&str; 4] = [
+    "portal-google-drive",
+    "portal-onedrive",
+    "portal-dropbox",
+    "portal-terabox",
+];
+
+fn portal_spec(portal: &str) -> Result<(&'static str, &'static str, &'static str, &'static str), AppError> {
+    match portal {
+        "google_drive" => Ok((
+            "portal-google-drive",
+            "portal_google_drive",
+            "Google Drive",
+            "https://drive.google.com",
+        )),
+        "onedrive" => Ok((
+            "portal-onedrive",
+            "portal_onedrive",
+            "OneDrive",
+            "https://onedrive.live.com",
+        )),
+        "dropbox" => Ok((
+            "portal-dropbox",
+            "portal_dropbox",
+            "Dropbox",
+            "https://www.dropbox.com/home",
+        )),
+        "terabox" => Ok((
+            "portal-terabox",
+            "portal_terabox",
+            "TeraBox",
+            "https://www.terabox.com/main",
+        )),
+        _ => Err(AppError::Invalid("Unsupported cloud portal.".into())),
+    }
+}
+
 #[tauri::command]
 pub async fn open_cloud_portal(app: AppHandle, portal: String) -> Result<(), AppError> {
-    let (label, title, raw_url) = match portal.as_str() {
-        "google_drive" => (
-            "portal-google-drive",
-            "ZeroDisk — Google Drive",
-            "https://drive.google.com",
-        ),
-        "onedrive" => (
-            "portal-onedrive",
-            "ZeroDisk — OneDrive",
-            "https://onedrive.live.com",
-        ),
-        "dropbox" => (
-            "portal-dropbox",
-            "ZeroDisk — Dropbox",
-            "https://www.dropbox.com/home",
-        ),
-        "terabox" => (
-            "portal-terabox",
-            "ZeroDisk — TeraBox",
-            "https://www.terabox.com/main",
-        ),
-        _ => return Err(AppError::Invalid("Unsupported cloud portal.".into())),
-    };
+    let (label, _, title, raw_url) = portal_spec(&portal)?;
+    let window_title = format!("ZeroDisk — {title}");
 
     if let Some(existing) = app.get_webview_window(label) {
         let _ = existing.unminimize();
@@ -137,7 +155,7 @@ pub async fn open_cloud_portal(app: AppHandle, portal: String) -> Result<(), App
 
     let url = url::Url::parse(raw_url).map_err(|e| AppError::Invalid(e.to_string()))?;
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
-        .title(title)
+        .title(&window_title)
         .inner_size(1180.0, 740.0)
         .min_inner_size(840.0, 560.0)
         .center()
@@ -147,10 +165,108 @@ pub async fn open_cloud_portal(app: AppHandle, portal: String) -> Result<(), App
 }
 
 #[tauri::command]
+pub async fn connect_cloud_portal(
+    state: State<'_, AppState>,
+    portal: String,
+) -> Result<ProviderRecord, AppError> {
+    let (_, provider_type, title, _) = portal_spec(&portal)?;
+    let existing = state
+        .db
+        .list_providers()?
+        .into_iter()
+        .find(|p| p.provider_type == provider_type || p.id == format!("prov-portal-{portal}"));
+    if let Some(record) = existing {
+        let _ = state
+            .db
+            .update_provider_status_and_quota(&record.id, "connected", None, None);
+        return Ok(record);
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let record = ProviderRecord {
+        id: format!("prov-portal-{portal}"),
+        provider_type: provider_type.to_string(),
+        display_name: title.to_string(),
+        account_identifier: "Direct Cloud Session".to_string(),
+        connection_status: "connected".to_string(),
+        root_identifier: portal,
+        config_json: "{}".to_string(),
+        total_bytes: None,
+        used_bytes: None,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    state.db.upsert_provider(&record)?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn show_embedded_portal(
+    app: AppHandle,
+    portal: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), AppError> {
+    let (label, _, _, raw_url) = portal_spec(&portal)?;
+    for other in ALL_PORTAL_LABELS {
+        if other != label {
+            if let Some(wv) = app.get_webview(other) {
+                let _ = wv.hide();
+            }
+        }
+    }
+
+    let clamped_w = width.max(320.0);
+    let clamped_h = height.max(200.0);
+    let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
+    let size = LogicalSize::new(clamped_w, clamped_h);
+
+    if let Some(existing) = app.get_webview(label) {
+        let _ = existing.set_position(pos);
+        let _ = existing.set_size(size);
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let main_window = app
+        .get_window("main")
+        .ok_or_else(|| AppError::Invalid("Main ZeroDisk window not found.".into()))?;
+    let url = url::Url::parse(raw_url).map_err(|e| AppError::Invalid(e.to_string()))?;
+    let child = main_window
+        .add_child(tauri::webview::WebviewBuilder::new(label, WebviewUrl::External(url)), pos, size)
+        .map_err(|e| AppError::Invalid(format!("Failed to attach cloud view: {e}")))?;
+    let _ = child.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_embedded_portals(app: AppHandle) -> Result<(), AppError> {
+    for label in ALL_PORTAL_LABELS {
+        if let Some(wv) = app.get_webview(label) {
+            let _ = wv.hide();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn disconnect_provider(
+    app: AppHandle,
     state: State<'_, AppState>,
     provider_id: String,
 ) -> Result<(), AppError> {
+    if let Ok(Some(rec)) = state.db.get_provider(&provider_id) {
+        if rec.provider_type.starts_with("portal_") {
+            if let Ok((label, _, _, _)) = portal_spec(&rec.root_identifier) {
+                if let Some(wv) = app.get_webview(label) {
+                    let _ = wv.close();
+                }
+            }
+        }
+    }
     state.auth.disconnect_provider(&provider_id).await
 }
 

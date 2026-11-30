@@ -7,6 +7,7 @@ export type NavSection =
   | "favorites"
   | "recent"
   | "provider"
+  | "portal"
   | "partition"
   | "trash"
   | "transfers"

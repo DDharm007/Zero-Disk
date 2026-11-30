@@ -102,6 +102,15 @@ impl AuthManager {
     pub fn restore_connected_providers(self: &Arc<Self>) -> Result<(), AppError> {
         let providers = self.db.list_providers()?;
         for record in providers {
+            if record.provider_type.starts_with("portal_") {
+                let _ = self.db.update_provider_status_and_quota(
+                    &record.id,
+                    "connected",
+                    None,
+                    None,
+                );
+                continue;
+            }
             let creds = match self.secrets.get_credentials(&record.id)? {
                 Some(c) => c,
                 None => {

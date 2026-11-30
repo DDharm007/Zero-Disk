@@ -3,18 +3,18 @@
 :root {
   color-scheme: light dark;
 
-  --zd-canvas-light: #fafafa;
-  --zd-canvas-dark: #09090b;
+  --zd-canvas-light: #f8fafc;
+  --zd-canvas-dark: #09090e;
   --zd-panel-light: #ffffff;
-  --zd-panel-dark: #111114;
-  --zd-panel-2-light: #f4f4f5;
-  --zd-panel-2-dark: #0c0c0e;
-  --zd-line-light: #e4e4e7;
-  --zd-line-dark: #27272a;
-  --zd-ink-light: #18181b;
-  --zd-ink-dark: #f4f4f5;
-  --zd-muted-light: #52525b;
-  --zd-muted-dark: #a1a1aa;
+  --zd-panel-dark: #111119;
+  --zd-panel-2-light: #f1f5f9;
+  --zd-panel-2-dark: #0d0d14;
+  --zd-line-light: #e2e8f0;
+  --zd-line-dark: #232334;
+  --zd-ink-light: #0f172a;
+  --zd-ink-dark: #f4f4f7;
+  --zd-muted-light: #64748b;
+  --zd-muted-dark: #9ca3af;
   --zd-accent-light: #6d28d9;
   --zd-accent-dark: #7c3aed;
   --zd-success-light: #15803d;
