@@ -228,49 +228,80 @@ export function OfficePdfStudio({
     };
   }, [open, kind, item, partitionId]);
 
+  async function buildCurrentOutput(): Promise<{
+    bytes: Uint8Array;
+    mimeType: string;
+    targetName: string;
+  } | null> {
+    if (!kind) return null;
+    let outBytes: Uint8Array;
+    let mimeType: string;
+    let targetName = fileName.trim();
+    if (kind === "word") {
+      if (!targetName.toLowerCase().endsWith(".docx")) targetName = `${targetName}.docx`;
+      outBytes = await buildDocxBytes(docText);
+      mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    } else if (kind === "excel") {
+      if (!targetName.toLowerCase().endsWith(".xlsx")) targetName = `${targetName}.xlsx`;
+      outBytes = buildSpreadsheetBytes(workbook);
+      mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    } else if (kind === "powerpoint") {
+      if (!targetName.toLowerCase().endsWith(".pptx")) targetName = `${targetName}.pptx`;
+      outBytes = await buildPptxBytes(slides);
+      mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    } else {
+      if (!targetName.toLowerCase().endsWith(".pdf")) targetName = `${targetName}.pdf`;
+      outBytes = pdfBytes ?? (await createStarterPdfBytes(targetName));
+      mimeType = "application/pdf";
+    }
+    return { bytes: outBytes, mimeType, targetName };
+  }
+
+  async function handleExportLocal() {
+    try {
+      const built = await buildCurrentOutput();
+      if (!built) return;
+      const copy = new Uint8Array(built.bytes.byteLength);
+      copy.set(built.bytes);
+      const url = URL.createObjectURL(new Blob([copy], { type: built.mimeType }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = built.targetName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(`Exported ${built.targetName}.`);
+    } catch (err) {
+      setError(extractErrorMessage(err, "Export failed."));
+    }
+  }
+
   async function handleSave() {
     if (!kind) return;
     const targetProvider = item?.providerId ?? providerId;
     if (!targetProvider) {
-      setError("Open a writable cloud folder to save this file.");
+      setError("Connect a cloud drive first, or use Export to save locally.");
       return;
     }
     setSaving(true);
     setError(null);
     setStatus(null);
     try {
-      let outBytes: Uint8Array;
-      let mimeType: string;
-      let targetName = fileName.trim();
-      if (kind === "word") {
-        if (!targetName.toLowerCase().endsWith(".docx")) targetName = `${targetName}.docx`;
-        outBytes = await buildDocxBytes(docText);
-        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-      } else if (kind === "excel") {
-        if (!targetName.toLowerCase().endsWith(".xlsx")) targetName = `${targetName}.xlsx`;
-        outBytes = buildSpreadsheetBytes(workbook);
-        mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-      } else if (kind === "powerpoint") {
-        if (!targetName.toLowerCase().endsWith(".pptx")) targetName = `${targetName}.pptx`;
-        outBytes = await buildPptxBytes(slides);
-        mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-      } else {
-        if (!targetName.toLowerCase().endsWith(".pdf")) targetName = `${targetName}.pdf`;
-        outBytes = pdfBytes ?? (await createStarterPdfBytes(targetName));
-        mimeType = "application/pdf";
-      }
+      const built = await buildCurrentOutput();
+      if (!built) return;
 
       await vfsWriteFileBytes({
         providerId: targetProvider,
         parentId: item?.parentId ?? parentId ?? "root",
         existingItemId: item?.id ?? null,
-        name: targetName,
-        mimeType,
-        dataBase64: uint8ToBase64(outBytes),
+        name: built.targetName,
+        mimeType: built.mimeType,
+        dataBase64: uint8ToBase64(built.bytes),
         partitionId,
       });
-      setFileName(targetName);
-      setStatus(`Saved ${targetName} directly to cloud.`);
+      setFileName(built.targetName);
+      setStatus(`Saved ${built.targetName} directly to cloud.`);
       onSaved();
     } catch (err) {
       setError(extractErrorMessage(err, "Could not save document to cloud."));
@@ -334,15 +365,13 @@ export function OfficePdfStudio({
           >
             {saving ? "Saving…" : "Save to Cloud"}
           </button>
-          {item && onDownload ? (
-            <button
-              className="rounded border border-line bg-panel px-2.5 py-1 text-xs hover:border-accent"
-              onClick={() => onDownload(item)}
-              type="button"
-            >
-              Download
-            </button>
-          ) : null}
+          <button
+            className="rounded border border-line bg-panel px-2.5 py-1 text-xs hover:border-accent"
+            onClick={() => (item && onDownload ? onDownload(item) : void handleExportLocal())}
+            type="button"
+          >
+            {item && onDownload ? "Download" : "Export"}
+          </button>
           <button
             className="rounded px-2.5 py-1 text-xs text-muted hover:bg-panel hover:text-ink"
             onClick={onClose}

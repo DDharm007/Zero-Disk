@@ -137,6 +137,113 @@ fn verified_portals() -> &'static std::sync::Mutex<std::collections::HashSet<Str
     SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
 }
 
+#[cfg(target_os = "windows")]
+mod win32_webview {
+    use std::ffi::c_void;
+
+    const GWL_STYLE: i32 = -16;
+    const WS_CLIPSIBLINGS: isize = 0x0400_0000;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumChildWindows(
+            hwnd_parent: *mut c_void,
+            lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn GetParent(hwnd: *mut c_void) -> *mut c_void;
+        fn GetWindowLongPtrW(hwnd: *mut c_void, n_index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut c_void, n_index: i32, dw_new_long: isize) -> isize;
+        fn GetWindowRect(hwnd: *mut c_void, lp_rect: *mut Rect) -> i32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            hwnd_insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
+    struct EnumState {
+        parent: *mut c_void,
+        parent_rect: Rect,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: *mut c_void, lparam: isize) -> i32 {
+        let state = unsafe { &*(lparam as *const EnumState) };
+        if unsafe { GetParent(hwnd) } != state.parent {
+            return 1;
+        }
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+        if (style & WS_CLIPSIBLINGS) == 0 {
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_CLIPSIBLINGS);
+            }
+        }
+        let mut child_rect = Rect::default();
+        if unsafe { IsWindowVisible(hwnd) } != 0
+            && unsafe { GetWindowRect(hwnd, &mut child_rect) } != 0
+        {
+            let parent_w = state.parent_rect.right - state.parent_rect.left;
+            let parent_h = state.parent_rect.bottom - state.parent_rect.top;
+            let child_w = child_rect.right - child_rect.left;
+            let child_h = child_rect.bottom - child_rect.top;
+            let is_full_main = (child_rect.left - state.parent_rect.left).abs() <= 4
+                && (child_rect.top - state.parent_rect.top).abs() <= 4
+                && child_w >= parent_w - 8
+                && child_h >= parent_h - 8;
+            let insert_after = if is_full_main {
+                1usize as *mut c_void // HWND_BOTTOM
+            } else {
+                std::ptr::null_mut() // HWND_TOP
+            };
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    insert_after,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                );
+            }
+        }
+        1
+    }
+
+    pub fn fix_child_zorder(parent: &tauri::Window) {
+        if let Ok(hwnd) = parent.hwnd() {
+            let parent_ptr = hwnd.0 as *mut c_void;
+            let mut parent_rect = Rect::default();
+            unsafe {
+                let _ = GetWindowRect(parent_ptr, &mut parent_rect);
+                let state = EnumState {
+                    parent: parent_ptr,
+                    parent_rect,
+                };
+                EnumChildWindows(parent_ptr, enum_proc, &state as *const EnumState as isize);
+            }
+        }
+    }
+}
+
 fn find_child_webview(app: &AppHandle, label: &str) -> Option<tauri::Webview> {
     app.get_webview(label).or_else(|| {
         app.get_window("main")
@@ -410,6 +517,10 @@ pub async fn show_embedded_portal(
         let _ = existing.set_size(size);
         let _ = existing.show();
         let _ = existing.set_focus();
+        #[cfg(target_os = "windows")]
+        if let Some(main_win) = app.get_window("main") {
+            win32_webview::fix_child_zorder(&main_win);
+        }
         if mode.as_deref() == Some("login") {
             if let Ok(curr_url) = existing.url() {
                 if is_portal_authenticated_url(&portal, &curr_url) {
@@ -473,7 +584,10 @@ pub async fn show_embedded_portal(
         });
     match main_window.add_child(builder, pos, size) {
         Ok(child) => {
+            let _ = child.show();
             let _ = child.set_focus();
+            #[cfg(target_os = "windows")]
+            win32_webview::fix_child_zorder(&main_window);
             Ok(())
         }
         Err(err) => {
@@ -554,6 +668,10 @@ pub async fn show_browser_webview(
         let _ = existing.set_size(size);
         let _ = existing.show();
         let _ = existing.set_focus();
+        #[cfg(target_os = "windows")]
+        if let Some(main_win) = app.get_window("main") {
+            win32_webview::fix_child_zorder(&main_win);
+        }
         let current = existing
             .url()
             .map(|u| u.to_string())
@@ -578,13 +696,40 @@ pub async fn show_browser_webview(
             });
     match main_window.add_child(builder, pos, size) {
         Ok(child) => {
+            let _ = child.show();
             let _ = child.set_focus();
+            #[cfg(target_os = "windows")]
+            win32_webview::fix_child_zorder(&main_window);
             Ok(initial_str)
         }
         Err(err) => Err(AppError::Invalid(format!(
             "Failed to open Web Browser: {err}"
         ))),
     }
+}
+
+#[tauri::command]
+pub async fn open_browser_window(app: AppHandle, url: String) -> Result<String, AppError> {
+    let target_url = validate_browser_url(&url)?;
+    let resolved = target_url.to_string();
+    let label = "zerodisk-browser-window";
+
+    if let Some(existing) = app.get_webview_window(label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        let _ = existing.navigate(target_url);
+        return Ok(resolved);
+    }
+
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(target_url))
+        .title("ZeroDisk Web Browser")
+        .inner_size(1160.0, 740.0)
+        .min_inner_size(820.0, 560.0)
+        .center()
+        .build()
+        .map_err(|e| AppError::Invalid(format!("Failed to open browser window: {e}")))?;
+    Ok(resolved)
 }
 
 #[tauri::command]
@@ -596,6 +741,12 @@ pub async fn navigate_browser_webview(app: AppHandle, url: String) -> Result<Str
         existing
             .navigate(target_url)
             .map_err(|e| AppError::Invalid(format!("Failed to navigate Web Browser: {e}")))?;
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        #[cfg(target_os = "windows")]
+        if let Some(main_win) = app.get_window("main") {
+            win32_webview::fix_child_zorder(&main_win);
+        }
         let _ = app.emit("browser://url-changed", resolved.clone());
     }
     Ok(resolved)
@@ -1400,7 +1551,10 @@ pub fn clear_committed_ops(
 }
 
 #[tauri::command]
-pub fn open_productivity_window(app: AppHandle, tool: Option<String>) -> Result<(), AppError> {
+pub async fn open_productivity_window(
+    app: AppHandle,
+    tool: Option<String>,
+) -> Result<(), AppError> {
     crate::productivity::open_or_focus_studio_window(&app, tool.as_deref())
 }
 

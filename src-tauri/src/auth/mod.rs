@@ -115,7 +115,9 @@ impl AuthManager {
         fs: Arc<FilesystemService>,
     ) -> Result<Self, AppError> {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(15))
+            .user_agent("ZeroDisk/0.1")
             .build()
             .map_err(|e| AppError::Network(format!("failed to create HTTP client: {e}")))?;
         Ok(Self {
@@ -227,13 +229,9 @@ impl AuthManager {
             self.http.clone(),
         )?);
 
-        // Verify real remote connection via PROPFIND before saving credentials.
+        // Verify real remote connection & read quota in a single fast Depth:0 PROPFIND request.
         use crate::filesystem::traits::StorageBackend;
-        backend
-            .list_dir("root", None, 1)
-            .await
-            .map_err(AppError::from)?;
-        let quota = backend.get_quota().await.ok();
+        let quota = Some(backend.get_quota().await.map_err(AppError::from)?);
 
         let creds = StoredCredentials::Basic {
             username: clean_user.clone(),

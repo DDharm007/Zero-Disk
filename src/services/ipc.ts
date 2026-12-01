@@ -183,6 +183,10 @@ export function browserWebviewAction(action: "back" | "forward" | "reload"): Pro
   return invoke<void>("browser_webview_action", { action });
 }
 
+export function openBrowserWindow(url: string): Promise<string> {
+  return invoke<string>("open_browser_window", { url });
+}
+
 export function listPartitions(): Promise<PartitionView[]> {
   return invoke<PartitionView[]>("list_partitions");
 }

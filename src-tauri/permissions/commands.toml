@@ -41,6 +41,7 @@ commands.allow = [
   "show_browser_webview",
   "navigate_browser_webview",
   "browser_webview_action",
+  "open_browser_window",
   "disconnect_provider"
 ]
 

@@ -350,6 +350,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             let state = window.state::<AppState>();
             match event {
                 WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
@@ -388,6 +391,7 @@ pub fn run() {
             commands::show_browser_webview,
             commands::navigate_browser_webview,
             commands::browser_webview_action,
+            commands::open_browser_window,
             commands::disconnect_provider,
             commands::list_partitions,
             commands::create_partition,

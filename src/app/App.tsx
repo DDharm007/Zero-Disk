@@ -70,6 +70,7 @@ import {
   listRecentItems,
   listTransfers,
   navigateBrowserWebview,
+  openBrowserWindow,
   openProductivityWindow,
   pauseTransfer,
   pickAndDownloadFile,
@@ -182,6 +183,8 @@ export default function App() {
   const [osDropActive, setOsDropActive] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("https://app.koofr.net/");
   const [browserInput, setBrowserInput] = useState("https://app.koofr.net/");
+  const browserUrlRef = useRef("https://app.koofr.net/");
+  browserUrlRef.current = browserUrl;
   const closeDialogRef = useRef<HTMLDialogElement>(null);
   const portalHostRef = useRef<HTMLDivElement>(null);
   const browserHostRef = useRef<HTMLDivElement>(null);
@@ -664,7 +667,7 @@ export default function App() {
         const rect = host.getBoundingClientRect();
         if (rect.width < 100 || rect.height < 100) return;
         void showBrowserWebview({
-          url: browserUrl,
+          url: browserUrlRef.current,
           x: Math.round(rect.left),
           y: Math.round(rect.top),
           width: Math.round(rect.width),
@@ -690,7 +693,7 @@ export default function App() {
       observer.disconnect();
       window.removeEventListener("resize", syncBounds);
     };
-  }, [activeTab.section, anyModalOpen, browserUrl]);
+  }, [activeTab.section, anyModalOpen]);
 
   useEffect(() => {
     if (activeTab.section !== "portal_login" || anyModalOpen) return;
@@ -2033,6 +2036,17 @@ export default function App() {
                     type="button"
                   >
                     Connect Drive
+                  </button>
+                  <button
+                    className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-[11px] text-ink hover:border-accent"
+                    onClick={() =>
+                      void openBrowserWindow(browserInput || browserUrl).catch((err) =>
+                        setNotice(extractErrorMessage(err, "Could not open browser window.")),
+                      )
+                    }
+                    type="button"
+                  >
+                    Pop Out Window
                   </button>
                 </form>
                 <div

@@ -23,6 +23,7 @@ pub fn open_or_focus_studio_window(app: &AppHandle, tool: Option<&str>) -> Resul
         .title("ZeroDisk Productivity Suite — ZeroPDF · ZeroDoc · ZeroPPT · ZeroGrid")
         .inner_size(1200.0, 780.0)
         .min_inner_size(920.0, 620.0)
+        .resizable(true)
         .decorations(false)
         .center()
         .build()
