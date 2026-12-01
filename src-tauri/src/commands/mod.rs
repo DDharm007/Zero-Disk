@@ -117,12 +117,14 @@ pub async fn connect_dropbox_token(
         .await
 }
 
-const ALL_PORTAL_LABELS: [&str; 4] = [
+const ALL_PORTAL_LABELS: [&str; 5] = [
     "portal-google-drive",
     "portal-onedrive",
     "portal-dropbox",
     "portal-terabox",
+    "zerodisk-web-browser",
 ];
+const BROWSER_WEBVIEW_LABEL: &str = "zerodisk-web-browser";
 
 fn portal_mutex() -> &'static tokio::sync::Mutex<()> {
     static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
@@ -497,6 +499,119 @@ pub async fn hide_embedded_portals(app: AppHandle) -> Result<(), AppError> {
         if let Some(wv) = find_child_webview(&app, label) {
             let _ = wv.hide();
         }
+    }
+    Ok(())
+}
+
+fn validate_browser_url(raw: &str) -> Result<url::Url, AppError> {
+    let trimmed = raw.trim();
+    let normalized = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if !trimmed.contains(' ') && trimmed.contains('.') {
+        format!("https://{trimmed}")
+    } else {
+        format!(
+            "https://duckduckgo.com/?q={}",
+            url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect::<String>()
+        )
+    };
+    let parsed =
+        url::Url::parse(&normalized).map_err(|e| AppError::Invalid(format!("Invalid URL: {e}")))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err(AppError::Security(
+            "Web Browser supports only HTTP and HTTPS URLs.".into(),
+        ));
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+pub async fn show_browser_webview(
+    app: AppHandle,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<String, AppError> {
+    let _guard = portal_mutex().lock().await;
+    for label in ALL_PORTAL_LABELS {
+        if label != BROWSER_WEBVIEW_LABEL {
+            if let Some(wv) = find_child_webview(&app, label) {
+                let _ = wv.hide();
+            }
+        }
+    }
+
+    let target_url = validate_browser_url(&url)?;
+    let clamped_w = width.max(320.0);
+    let clamped_h = height.max(200.0);
+    let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
+    let size = LogicalSize::new(clamped_w, clamped_h);
+
+    if let Some(existing) = find_child_webview(&app, BROWSER_WEBVIEW_LABEL) {
+        let _ = existing.set_position(pos);
+        let _ = existing.set_size(size);
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        let current = existing
+            .url()
+            .map(|u| u.to_string())
+            .unwrap_or_else(|_| target_url.to_string());
+        return Ok(current);
+    }
+
+    let main_window = app
+        .get_window("main")
+        .ok_or_else(|| AppError::Invalid("Main ZeroDisk window not found.".into()))?;
+    let initial_str = target_url.to_string();
+    let app_handle = app.clone();
+    let builder =
+        tauri::webview::WebviewBuilder::new(BROWSER_WEBVIEW_LABEL, WebviewUrl::External(target_url))
+            .on_page_load(move |_wv, payload| {
+                if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                    let loaded = payload.url().to_string();
+                    if !loaded.starts_with("chrome-error://") {
+                        let _ = app_handle.emit("browser://url-changed", loaded);
+                    }
+                }
+            });
+    match main_window.add_child(builder, pos, size) {
+        Ok(child) => {
+            let _ = child.set_focus();
+            Ok(initial_str)
+        }
+        Err(err) => Err(AppError::Invalid(format!(
+            "Failed to open Web Browser: {err}"
+        ))),
+    }
+}
+
+#[tauri::command]
+pub async fn navigate_browser_webview(app: AppHandle, url: String) -> Result<String, AppError> {
+    let _guard = portal_mutex().lock().await;
+    let target_url = validate_browser_url(&url)?;
+    let resolved = target_url.to_string();
+    if let Some(existing) = find_child_webview(&app, BROWSER_WEBVIEW_LABEL) {
+        existing
+            .navigate(target_url)
+            .map_err(|e| AppError::Invalid(format!("Failed to navigate Web Browser: {e}")))?;
+        let _ = app.emit("browser://url-changed", resolved.clone());
+    }
+    Ok(resolved)
+}
+
+#[tauri::command]
+pub async fn browser_webview_action(app: AppHandle, action: String) -> Result<(), AppError> {
+    let _guard = portal_mutex().lock().await;
+    if let Some(existing) = find_child_webview(&app, BROWSER_WEBVIEW_LABEL) {
+        let js = match action.as_str() {
+            "back" => "window.history.back();",
+            "forward" => "window.history.forward();",
+            "reload" => "window.location.reload();",
+            _ => return Err(AppError::Invalid("Unsupported browser action.".into())),
+        };
+        let _ = existing.eval(js);
     }
     Ok(())
 }
@@ -1282,6 +1397,11 @@ pub fn clear_committed_ops(
     provider_id: Option<String>,
 ) -> Result<usize, AppError> {
     state.commits.clear_committed(provider_id.as_deref())
+}
+
+#[tauri::command]
+pub fn open_productivity_window(app: AppHandle, tool: Option<String>) -> Result<(), AppError> {
+    crate::productivity::open_or_focus_studio_window(&app, tool.as_deref())
 }
 
 #[derive(Debug, Serialize)]

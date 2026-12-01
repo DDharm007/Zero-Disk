@@ -57,10 +57,27 @@ type OfficePdfStudioProps = {
   providerId: string | null;
   parentId: string;
   partitionId: string | null;
+  embedded?: boolean;
   onClose: () => void;
   onSaved: () => void;
   onDownload?: (item: CloudFile) => void;
+  onOpenInSuiteWindow?: (kind: StudioKind) => void;
 };
+
+function studioBrandInfo(kind: StudioKind | null): { label: string; logo: string } {
+  switch (kind) {
+    case "pdf":
+      return { label: "ZeroPDF", logo: "/logos/zeropdf.svg" };
+    case "word":
+      return { label: "ZeroDoc (.docx)", logo: "/logos/zerodoc.svg" };
+    case "excel":
+      return { label: "ZeroGrid (.xlsx)", logo: "/logos/zerogrid.svg" };
+    case "powerpoint":
+      return { label: "ZeroPPT (.pptx)", logo: "/logos/zeroppt.svg" };
+    default:
+      return { label: "ZeroDisk Studio", logo: "/logos/zerodoc.svg" };
+  }
+}
 
 function colLabel(idx: number): string {
   let n = idx;
@@ -79,9 +96,11 @@ export function OfficePdfStudio({
   providerId,
   parentId,
   partitionId,
+  embedded = false,
   onClose,
   onSaved,
   onDownload,
+  onOpenInSuiteWindow,
 }: OfficePdfStudioProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [fileName, setFileName] = useState("Document");
@@ -125,11 +144,12 @@ export function OfficePdfStudio({
   }, [pdfBlobUrl]);
 
   useEffect(() => {
+    if (embedded) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
     else if (!open && dialog.open) dialog.close();
-  }, [open]);
+  }, [embedded, open]);
 
   useEffect(() => {
     if (!open || !kind) return;
@@ -274,39 +294,15 @@ export function OfficePdfStudio({
 
   const activeGrid = workbook.sheets[activeSheet] ?? [[]];
   const activeSlide = slides[activeSlideIdx] ?? { title: "", body: "" };
+  const brand = studioBrandInfo(kind);
 
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="office-studio-title"
-      className="m-auto hidden open:flex h-[88vh] w-[92vw] max-w-6xl flex-col rounded-2xl border border-line/80 bg-panel p-0 text-ink shadow-2xl"
-      onClose={() => {
-        if (dialogRef.current) dialogRef.current.returnValue = "";
-        onClose();
-      }}
-    >
+  const innerContent = (
+    <>
       <div className="flex items-center justify-between border-b border-line bg-panel-2 px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <i
-            aria-hidden="true"
-            className={`fa-solid ${
-              kind === "pdf"
-                ? "fa-file-pdf text-danger"
-                : kind === "word"
-                  ? "fa-file-word text-[#3B82F6]"
-                  : kind === "excel"
-                    ? "fa-file-excel text-success"
-                    : "fa-file-powerpoint text-warning"
-            } text-base`}
-          />
-          <h1 className="text-xs font-semibold uppercase tracking-wide text-muted" id="office-studio-title">
-            {kind === "pdf"
-              ? "PDF Studio"
-              : kind === "word"
-                ? "Cloud Writer (.docx)"
-                : kind === "excel"
-                  ? "Cloud Calc (.xlsx)"
-                  : "Cloud Slides (.pptx)"}
+          <img alt="" className="h-5 w-5 shrink-0 rounded" src={brand.logo} />
+          <h1 className="text-xs font-semibold uppercase tracking-wide text-ink" id="office-studio-title">
+            {brand.label}
           </h1>
           <input
             aria-label="File name"
@@ -318,6 +314,18 @@ export function OfficePdfStudio({
         <div className="flex items-center gap-2">
           {status ? <span className="text-xs text-success">{status}</span> : null}
           {error ? <span className="text-xs text-danger">{error}</span> : null}
+          {!embedded && onOpenInSuiteWindow && kind ? (
+            <button
+              className="rounded border border-line bg-panel px-2.5 py-1 text-xs text-ink hover:border-accent"
+              onClick={() => {
+                onClose();
+                onOpenInSuiteWindow(kind);
+              }}
+              type="button"
+            >
+              Open in Suite Window
+            </button>
+          ) : null}
           <button
             className="rounded border border-accent bg-accent px-3 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
             disabled={saving || loading}
@@ -340,7 +348,7 @@ export function OfficePdfStudio({
             onClick={onClose}
             type="button"
           >
-            Close
+            {embedded ? "Back to Cloud Files" : "Close"}
           </button>
         </div>
       </div>
@@ -351,7 +359,7 @@ export function OfficePdfStudio({
         </div>
       ) : kind === "word" ? (
         <div className="flex min-h-0 flex-1 flex-col bg-canvas">
-          <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-1.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-1.5 text-xs">
             <button
               className="rounded border border-line px-2 py-1 hover:border-accent"
               onClick={() => setDocText((t) => (t.startsWith("# ") ? t : `# ${t}`))}
@@ -365,6 +373,20 @@ export function OfficePdfStudio({
               type="button"
             >
               + H2 Section
+            </button>
+            <button
+              className="rounded border border-line px-2 py-1 hover:border-accent"
+              onClick={() => setDocText((t) => `${t}\n• Bullet item`)}
+              type="button"
+            >
+              + Bullet
+            </button>
+            <button
+              className="rounded border border-line px-2 py-1 hover:border-accent"
+              onClick={() => setDocText((t) => `${t}\n1. Numbered point`)}
+              type="button"
+            >
+              + Numbered
             </button>
             <span className="ml-auto text-[11px] text-muted">
               {docText.trim() ? docText.trim().split(/\s+/).length : 0} words
@@ -563,6 +585,22 @@ export function OfficePdfStudio({
                 Slide {activeSlideIdx + 1} of {slides.length}
               </span>
               <div className="flex items-center gap-2">
+                {!presenting && slides.length > 0 ? (
+                  <button
+                    className="rounded border border-line px-2.5 py-1 hover:border-accent"
+                    onClick={() => {
+                      const cur = slides[activeSlideIdx];
+                      if (!cur) return;
+                      const next = [...slides];
+                      next.splice(activeSlideIdx + 1, 0, { title: `${cur.title} (Copy)`, body: cur.body });
+                      setSlides(next);
+                      setActiveSlideIdx(activeSlideIdx + 1);
+                    }}
+                    type="button"
+                  >
+                    Duplicate
+                  </button>
+                ) : null}
                 <button
                   className="rounded border border-line px-2.5 py-1 hover:border-accent"
                   onClick={() => setPresenting((p) => !p)}
@@ -698,6 +736,25 @@ export function OfficePdfStudio({
           )}
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    if (!open) return null;
+    return <div className="flex min-h-0 flex-1 flex-col bg-panel text-ink">{innerContent}</div>;
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="office-studio-title"
+      className="m-auto hidden open:flex h-[88vh] w-[92vw] max-w-6xl flex-col rounded-2xl border border-line/80 bg-panel p-0 text-ink shadow-2xl"
+      onClose={() => {
+        if (dialogRef.current) dialogRef.current.returnValue = "";
+        onClose();
+      }}
+    >
+      {innerContent}
     </dialog>
   );
 }

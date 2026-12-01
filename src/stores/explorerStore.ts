@@ -13,6 +13,7 @@ export type NavSection =
   | "trash"
   | "transfers"
   | "commits"
+  | "browser"
   | "powershell"
   | "settings";
 

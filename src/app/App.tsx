@@ -49,6 +49,7 @@ import {
   agentRename,
   agentWriteFileBytes,
   beginPortalLogin,
+  browserWebviewAction,
   cancelTransfer,
   checkPortalLoginStatus,
   clearCompletedTransfers,
@@ -68,6 +69,8 @@ import {
   listPartitions,
   listRecentItems,
   listTransfers,
+  navigateBrowserWebview,
+  openProductivityWindow,
   pauseTransfer,
   pickAndDownloadFile,
   pickAndUploadFiles,
@@ -76,6 +79,7 @@ import {
   removeFavorite,
   resumeTransfer,
   retryTransfer,
+  showBrowserWebview,
   showEmbeddedPortal,
   updateSettings,
   uploadLocalPaths,
@@ -176,8 +180,11 @@ export default function App() {
   const [commitStats, setCommitStats] = useState<CommitStats | null>(null);
   const [closeConfirmCount, setCloseConfirmCount] = useState<number | null>(null);
   const [osDropActive, setOsDropActive] = useState(false);
+  const [browserUrl, setBrowserUrl] = useState("https://app.koofr.net/");
+  const [browserInput, setBrowserInput] = useState("https://app.koofr.net/");
   const closeDialogRef = useRef<HTMLDialogElement>(null);
   const portalHostRef = useRef<HTMLDivElement>(null);
+  const browserHostRef = useRef<HTMLDivElement>(null);
   const forceRefreshRef = useRef(false);
   const completingPortalRef = useRef<string | null>(null);
   const dropTargetRef = useRef<{
@@ -327,6 +334,13 @@ export default function App() {
     }).then((fn) => {
       unlistenCommitUpdated = fn;
     });
+    let unlistenBrowserUrl: (() => void) | undefined;
+    void listen<string>("browser://url-changed", (event) => {
+      setBrowserUrl(event.payload);
+      setBrowserInput(event.payload);
+    }).then((fn) => {
+      unlistenBrowserUrl = fn;
+    });
     void listen<TransferJobRecord>("transfer://state", (event) => {
       applyTransferState(event.payload);
       if (event.payload.status === "Completed") {
@@ -430,6 +444,7 @@ export default function App() {
       unlistenPortalVerified?.();
       unlistenPortalError?.();
       unlistenCommitUpdated?.();
+      unlistenBrowserUrl?.();
     };
   }, [applyTransferProgress, applyTransferState, openSection, refreshCommits, setTransfers, triggerRefresh]);
 
@@ -592,7 +607,9 @@ export default function App() {
 
   useEffect(() => {
     if ((activeTab.section !== "portal" && activeTab.section !== "portal_login") || anyModalOpen) {
-      void hideEmbeddedPortals().catch(() => {});
+      if (activeTab.section !== "browser") {
+        void hideEmbeddedPortals().catch(() => {});
+      }
       return;
     }
 
@@ -628,6 +645,52 @@ export default function App() {
       window.removeEventListener("resize", syncBounds);
     };
   }, [activeTab.section, activeTab.folderId, anyModalOpen]);
+
+  useEffect(() => {
+    if (activeTab.section !== "browser" || anyModalOpen) {
+      if (activeTab.section !== "portal" && activeTab.section !== "portal_login") {
+        void hideEmbeddedPortals().catch(() => {});
+      }
+      return;
+    }
+
+    const host = browserHostRef.current;
+    if (!host) return;
+
+    let rafId = 0;
+    const syncBounds = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const rect = host.getBoundingClientRect();
+        if (rect.width < 100 || rect.height < 100) return;
+        void showBrowserWebview({
+          url: browserUrl,
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        })
+          .then((resolved) => {
+            if (resolved) {
+              setBrowserUrl(resolved);
+              setBrowserInput(resolved);
+            }
+          })
+          .catch((err) => setNotice(extractErrorMessage(err, "Failed to display Web Browser.")));
+      });
+    };
+
+    syncBounds();
+    const observer = new ResizeObserver(syncBounds);
+    observer.observe(host);
+    window.addEventListener("resize", syncBounds);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer.disconnect();
+      window.removeEventListener("resize", syncBounds);
+    };
+  }, [activeTab.section, anyModalOpen, browserUrl]);
 
   useEffect(() => {
     if (activeTab.section !== "portal_login" || anyModalOpen) return;
@@ -1282,6 +1345,12 @@ export default function App() {
           }}
           onOpenNewPartition={() => setWizardOpen(true)}
           onOpenNotepad={() => setNotepadState({ open: true, item: null })}
+          onOpenProductivitySuite={(tool) =>
+            void openProductivityWindow(tool).catch((err) =>
+              setNotice(extractErrorMessage(err, "Could not open Productivity Suite window.")),
+            )
+          }
+          onOpenStudio={(kind) => setStudioState({ open: true, kind, item: null })}
           onSelectProvider={openCloudDrive}
           partitions={partitions}
           pendingCommitCount={
@@ -1879,6 +1948,100 @@ export default function App() {
                     : `Opening ${portalTitleForKind(activeTab.folderId as CloudPortalKind)} sign-in…`}
                 </div>
               </div>
+            ) : activeTab.section === "browser" ? (
+              <div className="flex min-h-0 flex-1 flex-col bg-canvas">
+                <form
+                  className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line/80 bg-panel px-3 py-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void navigateBrowserWebview(browserInput)
+                      .then((resolved) => {
+                        setBrowserUrl(resolved);
+                        setBrowserInput(resolved);
+                      })
+                      .catch((err) => setNotice(extractErrorMessage(err, "Navigation failed.")));
+                  }}
+                >
+                  <button
+                    aria-label="Back"
+                    className="rounded border border-line bg-panel-2 px-2 py-1 text-xs text-ink hover:border-accent"
+                    onClick={() => void browserWebviewAction("back")}
+                    type="button"
+                  >
+                    <i aria-hidden="true" className="fa-solid fa-arrow-left" />
+                  </button>
+                  <button
+                    aria-label="Forward"
+                    className="rounded border border-line bg-panel-2 px-2 py-1 text-xs text-ink hover:border-accent"
+                    onClick={() => void browserWebviewAction("forward")}
+                    type="button"
+                  >
+                    <i aria-hidden="true" className="fa-solid fa-arrow-right" />
+                  </button>
+                  <button
+                    aria-label="Reload"
+                    className="rounded border border-line bg-panel-2 px-2 py-1 text-xs text-ink hover:border-accent"
+                    onClick={() => void browserWebviewAction("reload")}
+                    type="button"
+                  >
+                    <i aria-hidden="true" className="fa-solid fa-rotate-right" />
+                  </button>
+                  <input
+                    aria-label="Web Browser URL"
+                    className="min-w-[200px] flex-1 rounded-lg border border-line bg-canvas px-3 py-1 text-xs text-ink outline-none focus:border-accent"
+                    onChange={(e) => setBrowserInput(e.target.value)}
+                    placeholder="Enter URL or search..."
+                    value={browserInput}
+                  />
+                  <button
+                    className="rounded-lg bg-accent px-3 py-1 text-xs font-medium text-white hover:opacity-90"
+                    type="submit"
+                  >
+                    Go
+                  </button>
+                  <button
+                    className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-[11px] text-ink hover:border-accent"
+                    onClick={() => {
+                      const target = "https://app.koofr.net/";
+                      setBrowserInput(target);
+                      setBrowserUrl(target);
+                      void navigateBrowserWebview(target).catch(() => {});
+                    }}
+                    type="button"
+                  >
+                    Koofr Sign Up / In
+                  </button>
+                  <button
+                    className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-[11px] text-ink hover:border-accent"
+                    onClick={() => {
+                      const target = "https://app.koofr.net/app/admin/preferences/password";
+                      setBrowserInput(target);
+                      setBrowserUrl(target);
+                      void navigateBrowserWebview(target).catch(() => {});
+                    }}
+                    type="button"
+                  >
+                    Koofr App Passwords
+                  </button>
+                  <button
+                    className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-[11px] text-ink hover:border-accent"
+                    onClick={() => {
+                      setConnectInitialProvider(null);
+                      setConnectUpgradeNotice(null);
+                      setConnectOpen(true);
+                    }}
+                    type="button"
+                  >
+                    Connect Drive
+                  </button>
+                </form>
+                <div
+                  ref={browserHostRef}
+                  className="flex min-h-0 flex-1 items-center justify-center bg-canvas text-xs text-muted"
+                >
+                  {anyModalOpen ? "Dialog open…" : "Loading Web Browser…"}
+                </div>
+              </div>
             ) : activeTab.section === "portal" ? (
               <div
                 ref={portalHostRef}
@@ -2017,9 +2180,13 @@ export default function App() {
           triggerRefresh();
         }}
         open={notepadState.open}
-        parentId={activeTab.folderId}
+        parentId={
+          activeTab.providerId
+            ? activeTab.folderId
+            : (providers[0]?.rootIdentifier || "root")
+        }
         partitionId={activeTab.partitionId}
-        providerId={notepadState.item?.providerId ?? activeTab.providerId}
+        providerId={notepadState.item?.providerId ?? activeTab.providerId ?? providers[0]?.id ?? null}
       />
 
       <OfficePdfStudio
@@ -2027,14 +2194,31 @@ export default function App() {
         kind={studioState.kind}
         onClose={() => setStudioState({ open: false, kind: null, item: null })}
         onDownload={(item) => void handleDownload(item)}
+        onOpenInSuiteWindow={(k) => {
+          const tool =
+            k === "pdf"
+              ? "zeropdf"
+              : k === "word"
+                ? "zerodoc"
+                : k === "powerpoint"
+                  ? "zeroppt"
+                  : "zerogrid";
+          void openProductivityWindow(tool).catch((err) =>
+            setNotice(extractErrorMessage(err, "Could not open Productivity Suite window.")),
+          );
+        }}
         onSaved={() => {
           forceRefreshRef.current = true;
           triggerRefresh();
         }}
         open={studioState.open}
-        parentId={activeTab.folderId}
+        parentId={
+          activeTab.providerId
+            ? activeTab.folderId
+            : (providers[0]?.rootIdentifier || "root")
+        }
         partitionId={activeTab.partitionId}
-        providerId={studioState.item?.providerId ?? activeTab.providerId}
+        providerId={studioState.item?.providerId ?? activeTab.providerId ?? providers[0]?.id ?? null}
       />
 
       <PromptDialog

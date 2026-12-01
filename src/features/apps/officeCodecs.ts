@@ -235,18 +235,43 @@ function resolveRangeNumbers(rangeExpr: string, grid: string[][]): number[] {
 export function evalCellDisplay(raw: string, grid: string[][]): string {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("=")) return raw;
-  const fnMatch = trimmed.slice(1).match(/^([A-Z]+)\(([^)]+)\)$/i);
-  if (!fnMatch) return raw;
-  const fn = fnMatch[1].toUpperCase();
-  const nums = resolveRangeNumbers(fnMatch[2], grid);
-  if (nums.length === 0) return "0";
-  if (fn === "SUM") return String(nums.reduce((a, b) => a + b, 0));
-  if (fn === "AVERAGE" || fn === "AVG") {
-    return String(Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4)));
+  const expr = trimmed.slice(1).trim();
+  const fnMatch = expr.match(/^([A-Z]+)\(([^)]+)\)$/i);
+  if (fnMatch) {
+    const fn = fnMatch[1].toUpperCase();
+    const nums = resolveRangeNumbers(fnMatch[2], grid);
+    if (nums.length === 0) return "0";
+    if (fn === "SUM") return String(nums.reduce((a, b) => a + b, 0));
+    if (fn === "AVERAGE" || fn === "AVG") {
+      return String(Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4)));
+    }
+    if (fn === "MIN") return String(Math.min(...nums));
+    if (fn === "MAX") return String(Math.max(...nums));
+    if (fn === "COUNT") return String(nums.length);
+    return raw;
   }
-  if (fn === "MIN") return String(Math.min(...nums));
-  if (fn === "MAX") return String(Math.max(...nums));
-  if (fn === "COUNT") return String(nums.length);
+  const arith = expr.match(/^([A-Z]+\d+|\d+(?:\.\d+)?)\s*([+\-*/])\s*([A-Z]+\d+|\d+(?:\.\d+)?)$/i);
+  if (arith) {
+    const resolveOperand = (tok: string): number => {
+      if (/^[A-Z]+\d+$/i.test(tok)) {
+        const pos = XLSX.utils.decode_cell(tok.toUpperCase());
+        const cellVal = grid[pos.r]?.[pos.c] ?? "";
+        const evaluated = cellVal.startsWith("=") ? evalCellDisplay(cellVal, grid) : cellVal;
+        const n = Number(evaluated);
+        return Number.isFinite(n) ? n : 0;
+      }
+      const n = Number(tok);
+      return Number.isFinite(n) ? n : 0;
+    };
+    const lhs = resolveOperand(arith[1]);
+    const rhs = resolveOperand(arith[3]);
+    let res = 0;
+    if (arith[2] === "+") res = lhs + rhs;
+    else if (arith[2] === "-") res = lhs - rhs;
+    else if (arith[2] === "*") res = lhs * rhs;
+    else if (arith[2] === "/") res = rhs === 0 ? 0 : lhs / rhs;
+    return String(Number(res.toFixed(4)));
+  }
   return raw;
 }
 

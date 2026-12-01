@@ -1,4 +1,5 @@
 import { useState, type DragEvent } from "react";
+import type { StudioKind } from "../../features/apps/OfficePdfStudio";
 import { useExplorerStore } from "../../stores/explorerStore";
 import type { PartitionView } from "../../types/partitions";
 import type { ProviderRecord } from "../../types/providers";
@@ -14,6 +15,8 @@ type SidebarProps = {
   onOpenNewPartition: () => void;
   onEditPartition: (partition: PartitionView) => void;
   onOpenNotepad?: () => void;
+  onOpenStudio?: (kind: StudioKind) => void;
+  onOpenProductivitySuite?: (tool?: string) => void;
   onDropOnTarget?: (target: {
     providerId: string;
     folderId: string;
@@ -31,12 +34,15 @@ export function Sidebar({
   onOpenNewPartition,
   onEditPartition,
   onOpenNotepad,
+  onOpenStudio,
+  onOpenProductivitySuite,
   onDropOnTarget,
 }: SidebarProps) {
   const activeTab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const openSection = useExplorerStore((s) => s.openSection);
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
   const [partitionsOpen, setPartitionsOpen] = useState(true);
+  const [notepadToolsOpen, setNotepadToolsOpen] = useState(true);
 
   const navCls = (active: boolean) =>
     `flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
@@ -383,6 +389,139 @@ export function Sidebar({
 
         <div className="space-y-0.5 border-t border-line pt-3">
           <button
+            className={navCls(activeTab?.section === "browser")}
+            onClick={() =>
+              openSection({
+                section: "browser",
+                title: "Web Browser",
+                breadcrumbs: [{ id: "browser", label: "Web Browser" }],
+              })
+            }
+            type="button"
+          >
+            <i aria-hidden="true" className="fa-solid fa-globe w-4 text-center text-[11px] text-accent" />
+            <span>Web Browser</span>
+          </button>
+
+          {onOpenNotepad || onOpenStudio ? (
+            <div className="space-y-0.5">
+              <div className="flex items-center">
+                <button
+                  aria-expanded={notepadToolsOpen}
+                  aria-label="Toggle Cloud Notepad tools"
+                  className="px-1 py-1 text-[10px] text-muted hover:text-ink"
+                  onClick={() => setNotepadToolsOpen((v) => !v)}
+                  type="button"
+                >
+                  <i
+                    aria-hidden="true"
+                    className={`fa-solid ${notepadToolsOpen ? "fa-chevron-down" : "fa-chevron-right"}`}
+                  />
+                </button>
+                <button
+                  className={navCls(false)}
+                  onClick={() => {
+                    if (onOpenNotepad) onOpenNotepad();
+                    else setNotepadToolsOpen((v) => !v);
+                  }}
+                  type="button"
+                >
+                  <i aria-hidden="true" className="fa-regular fa-note-sticky w-4 text-center text-[11px] text-accent" />
+                  <span>Cloud Notepad</span>
+                </button>
+              </div>
+              {notepadToolsOpen ? (
+                <ul className="space-y-0.5 pl-6">
+                  {onOpenNotepad ? (
+                    <li>
+                      <button
+                        className={navCls(false)}
+                        onClick={onOpenNotepad}
+                        type="button"
+                      >
+                        <i aria-hidden="true" className="fa-regular fa-file-lines w-4 text-center text-[11px] text-muted" />
+                        <span>Notes (.txt)</span>
+                      </button>
+                    </li>
+                  ) : null}
+                  {onOpenStudio || onOpenProductivitySuite ? (
+                    <>
+                      <li>
+                        <button
+                          className={navCls(false)}
+                          onClick={() =>
+                            onOpenProductivitySuite
+                              ? onOpenProductivitySuite("zerodoc")
+                              : onOpenStudio?.("word")
+                          }
+                          type="button"
+                        >
+                          <img alt="" className="h-3.5 w-3.5 shrink-0" src="/logos/zerodoc.svg" />
+                          <span>ZeroDoc (.docx)</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className={navCls(false)}
+                          onClick={() =>
+                            onOpenProductivitySuite
+                              ? onOpenProductivitySuite("zerogrid")
+                              : onOpenStudio?.("excel")
+                          }
+                          type="button"
+                        >
+                          <img alt="" className="h-3.5 w-3.5 shrink-0" src="/logos/zerogrid.svg" />
+                          <span>ZeroGrid (.xlsx)</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className={navCls(false)}
+                          onClick={() =>
+                            onOpenProductivitySuite
+                              ? onOpenProductivitySuite("zeroppt")
+                              : onOpenStudio?.("powerpoint")
+                          }
+                          type="button"
+                        >
+                          <img alt="" className="h-3.5 w-3.5 shrink-0" src="/logos/zeroppt.svg" />
+                          <span>ZeroPPT (.pptx)</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className={navCls(false)}
+                          onClick={() =>
+                            onOpenProductivitySuite
+                              ? onOpenProductivitySuite("zeropdf")
+                              : onOpenStudio?.("pdf")
+                          }
+                          type="button"
+                        >
+                          <img alt="" className="h-3.5 w-3.5 shrink-0" src="/logos/zeropdf.svg" />
+                          <span>ZeroPDF (.pdf)</span>
+                        </button>
+                      </li>
+                    </>
+                  ) : null}
+                  {onOpenProductivitySuite ? (
+                    <li>
+                      <button
+                        className={navCls(false)}
+                        onClick={() => onOpenProductivitySuite("hub")}
+                        type="button"
+                      >
+                        <i aria-hidden="true" className="fa-solid fa-up-right-from-square w-4 text-center text-[10px] text-accent" />
+                        <span>Open Suite Window</span>
+                      </button>
+                    </li>
+                  ) : null}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
+          <button
             className={navCls(activeTab?.section === "transfers")}
             onClick={() =>
               openSection({
@@ -452,16 +591,6 @@ export function Sidebar({
             <i aria-hidden="true" className="fa-solid fa-terminal w-4 text-center text-[11px] text-accent" />
             <span>PowerShell</span>
           </button>
-          {onOpenNotepad ? (
-            <button
-              className={navCls(false)}
-              onClick={onOpenNotepad}
-              type="button"
-            >
-              <i aria-hidden="true" className="fa-regular fa-note-sticky w-4 text-center text-[11px] text-accent" />
-              <span>Cloud Notepad</span>
-            </button>
-          ) : null}
           <button
             className={navCls(activeTab?.section === "settings")}
             onClick={() =>

@@ -7,6 +7,7 @@ import "@fortawesome/fontawesome-free/css/all.min.css";
 import "./styles/index.css";
 import App from "./app/App";
 import { AppErrorBoundary } from "./app/providers";
+import { ProductivitySuiteWindow } from "./features/apps/ProductivitySuiteWindow";
 
 window.addEventListener("error", (event) => {
   console.error("Unhandled window error", event.error ?? event.message);
@@ -16,10 +17,12 @@ window.addEventListener("unhandledrejection", (event) => {
   console.error("Unhandled promise rejection", event.reason);
 });
 
+const windowKind = new URLSearchParams(window.location.search).get("window");
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <AppErrorBoundary>
-      <App />
+      {windowKind === "studio" ? <ProductivitySuiteWindow /> : <App />}
     </AppErrorBoundary>
   </React.StrictMode>,
 );

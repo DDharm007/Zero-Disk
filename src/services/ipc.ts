@@ -165,6 +165,24 @@ export function hideEmbeddedPortals(): Promise<void> {
   return invoke<void>("hide_embedded_portals");
 }
 
+export function showBrowserWebview(params: {
+  url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): Promise<string> {
+  return invoke<string>("show_browser_webview", params);
+}
+
+export function navigateBrowserWebview(url: string): Promise<string> {
+  return invoke<string>("navigate_browser_webview", { url });
+}
+
+export function browserWebviewAction(action: "back" | "forward" | "reload"): Promise<void> {
+  return invoke<void>("browser_webview_action", { action });
+}
+
 export function listPartitions(): Promise<PartitionView[]> {
   return invoke<PartitionView[]>("list_partitions");
 }
@@ -658,4 +676,8 @@ export function discardCommitOp(opId: string): Promise<void> {
 
 export function clearCommittedOps(providerId?: string | null): Promise<number> {
   return invoke<number>("clear_committed_ops", { providerId: providerId ?? null });
+}
+
+export function openProductivityWindow(tool?: string | null): Promise<void> {
+  return invoke<void>("open_productivity_window", { tool: tool ?? null });
 }

@@ -7,6 +7,7 @@ mod errors;
 mod filesystem;
 mod identity;
 mod partitions;
+mod productivity;
 mod providers;
 mod security;
 mod state;
@@ -384,6 +385,9 @@ pub fn run() {
             commands::connect_cloud_portal,
             commands::show_embedded_portal,
             commands::hide_embedded_portals,
+            commands::show_browser_webview,
+            commands::navigate_browser_webview,
+            commands::browser_webview_action,
             commands::disconnect_provider,
             commands::list_partitions,
             commands::create_partition,
@@ -428,6 +432,7 @@ pub fn run() {
             commands::retry_commit_op,
             commands::discard_commit_op,
             commands::clear_committed_ops,
+            commands::open_productivity_window,
             commands::exec_powershell,
             commands::list_favorites,
             commands::add_favorite,
